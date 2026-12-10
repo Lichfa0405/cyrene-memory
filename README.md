@@ -223,7 +223,7 @@ prompt 里的口语检查和正反例都写了，模型只遵守了一部分。
 
 ```bash
 cd /path/to/astrbot-data/data/plugins
-git clone https://github.com/Lichfa0405/astrbot_plugin_cyrene_memory.git
+git clone https://github.com/Lichfa0405/cyrene-memory.git
 ```
 
 依赖本地 embedding 服务（默认 Ollama + `qwen3-embedding:0.6b`）。关掉 embedding 也能跑，会退化成纯关键词召回。
