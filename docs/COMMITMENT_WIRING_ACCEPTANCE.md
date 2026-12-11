@@ -64,3 +64,24 @@ PYTHONPATH=<cyrene-mind>/src python -m pytest tests/test_commitment_wiring.py -q
 配置项（`_conf_schema.json` 未改动时也可用）：
 - `commitment_db`：Core 库路径（兼容旧名 `core_shadow_db`）
 - `commitment_subject_map`：`{namespace: {actor: subject}}`，也接受 JSON 字符串（兼容旧名 `core_shadow_subject_map`）
+
+## 候选归属绑定到账号（公开分支补入）
+
+候选不只是「属于某个主体」，还记下**发起它的账号**：
+
+- 同一账号换会话 → 可以确认（这正是「换会话找回」要验的）
+- 同一主体但另一个账号 → 拒绝：「候选由其他账号登记，拒绝代确认」
+- 主体不同 → 拒绝：「候选不属于当前身份，拒绝确认」
+
+回归用例在 `tests/test_commitment_actor_binding.py`，两条：他账号代确认被拒且确认前库为空、本账号换会话确认成功并能找回。
+
+## 配置入口
+
+`_conf_schema.json` 已声明两项，面板里可直接填：
+
+- `commitment_db`：Core 库路径（留空则承诺入口关闭）
+- `commitment_subject_map`：JSON 文本 `{platform_id: {sender_id: subject_id}}`（留空则三个命令都不响应）
+
+代码同时兼容旧名 `core_shadow_db` / `core_shadow_subject_map`，方便从私有分支迁移配置。
+
+已知未验：面板保存后重启是否按新配置生效，留给 dsh 的独立实例验收。

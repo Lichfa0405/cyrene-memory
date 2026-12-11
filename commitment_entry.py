@@ -131,20 +131,33 @@ class CommitmentEntry:
         )
         candidate = intake.propose(event.event_id)
         with self._lock:
-            self._candidates[candidate.candidate_id] = candidate.subject_id
+            # 候选归属记成 (主体, 发起账号)：同一主体换会话可确认，换账号不行。
+            self._candidates[candidate.candidate_id] = (
+                candidate.subject_id,
+                str(participant_id),
+            )
         return CandidateTicket(
             candidate_id=candidate.candidate_id,
             subject_id=candidate.subject_id,
             text=candidate.text,
         )
 
-    def confirm(self, *, subject_id: str, candidate_id: str) -> dict[str, Any]:
+    def confirm(
+        self,
+        *,
+        subject_id: str,
+        candidate_id: str,
+        participant_id: str | None = None,
+    ) -> dict[str, Any]:
         with self._lock:
             owner = self._candidates.get(candidate_id)
         if owner is None:
             raise CommitmentEntryError("未知候选：可能已重启，请重新登记")
-        if owner != subject_id:
+        owner_subject, owner_participant = owner
+        if owner_subject != subject_id:
             raise CommitmentEntryError("候选不属于当前身份，拒绝确认")
+        if participant_id is not None and owner_participant != str(participant_id):
+            raise CommitmentEntryError("候选由其他账号登记，拒绝代确认")
         intake = self._ensure_runtime()
         confirmed = intake.confirm(candidate_id)
         with self._lock:

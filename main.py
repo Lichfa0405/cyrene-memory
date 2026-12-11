@@ -190,7 +190,9 @@ class CyreneMemoryPlugin(Star):
             return
         try:
             result = self.commitments.confirm(
-                subject_id=subject, candidate_id=parts[1].strip()
+                subject_id=subject,
+                participant_id=ident[1],
+                candidate_id=parts[1].strip(),
             )
         except CommitmentEntryError as e:
             yield event.plain_result(f"确认失败：{e}")

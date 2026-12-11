@@ -131,5 +131,15 @@
         "description": "请求超时秒数（本地小模型 30 秒足够，过大会拖住整轮注入）"
       }
     }
+  },
+  "commitment_db": {
+    "type": "string",
+    "default": "",
+    "description": "承诺库路径（Core cyrene_mind 的 sqlite 文件）；留空则承诺入口关闭"
+  },
+  "commitment_subject_map": {
+    "type": "text",
+    "default": "",
+    "description": "身份授权映射，JSON 形如 {\"<platform_id>\": {\"<sender_id>\": \"<subject_id>\"}}；留空则三个承诺命令都不响应"
   }
 }
