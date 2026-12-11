@@ -85,3 +85,15 @@ PYTHONPATH=<cyrene-mind>/src python -m pytest tests/test_commitment_wiring.py -q
 代码同时兼容旧名 `core_shadow_db` / `core_shadow_subject_map`，方便从私有分支迁移配置。
 
 已知未验：面板保存后重启是否按新配置生效，留给 dsh 的独立实例验收。
+
+### 再补一层：跨平台边界
+
+候选归属最终记成 `(主体, 平台, 账号)` 三元组，判定顺序：
+
+1. 主体不同 → 拒绝「候选不属于当前身份」
+2. 账号不同 → 拒绝「候选由其他账号登记，拒绝代确认」
+3. 平台不同 → 拒绝「候选在其他平台登记，拒绝跨平台代确认」
+
+之所以要绑平台：不同平台的发送者数字 ID 可能撞号，只比 ID 会让他平台的同号账号代确认成功。同平台同账号换会话仍然可以确认。
+
+对应用例 `tests/test_commitment_actor_binding.py::CrossPlatformConfirmTest`。

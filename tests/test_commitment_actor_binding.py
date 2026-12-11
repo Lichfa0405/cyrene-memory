@@ -44,12 +44,12 @@ class _Result:
         self.chain = [types.SimpleNamespace(text=text)]
 
 
-def event(content: str, *, session: str, actor: str = ACTOR_A):
+def event(content: str, *, session: str, actor: str = ACTOR_A, platform: str = NAMESPACE):
     item = base.FakeEvent(
         sender_id=actor,
         sender_name="Synthetic",
         session_id=session,
-        platform_id=NAMESPACE,
+        platform_id=platform,
         message_type="FriendMessage",
     )
     item.message_str = content
@@ -61,8 +61,8 @@ def _make_plugin(db: str):
     return plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), config(db))
 
 
-def say(plugin, command: str, *, session: str, actor: str = ACTOR_A):
-    ev = event(command, session=session, actor=actor)
+def say(plugin, command: str, *, session: str, actor: str = ACTOR_A, platform: str = NAMESPACE):
+    ev = event(command, session=session, actor=actor, platform=platform)
     name = "/" + command.strip().split()[0].lstrip("/")
     handler = {
         "/cyrene_commit": plugin.cyrene_commit,
@@ -109,6 +109,51 @@ class CrossActorConfirmTest(unittest.TestCase):
         self.assertIn("已确认承诺", ok[0])
         found = say(self.plugin, "/cyrene_commitments 志愿", session="session-B")
         self.assertIn("周六把志愿时长证明交了", found[0])
+
+
+class CrossPlatformConfirmTest(unittest.TestCase):
+    """两个平台里发送者 ID 恰好相同，也不能互相代确认。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "core.db")
+        Path(self.db).touch()
+        cfg = config(self.db)
+        # 两个平台各有一个同 ID 账号，映射到同一主体
+        mapping = {
+            "platform-one": {ACTOR_A: SUBJECT},
+            "platform-two": {ACTOR_A: SUBJECT},
+        }
+        cfg["commitment_subject_map"] = json.dumps(mapping)
+        self.plugin = plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), cfg)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_other_platform_cannot_confirm(self):
+        out = say(
+            self.plugin,
+            "/cyrene_commit 周六把志愿时长证明交了",
+            session="session-A",
+            platform="platform-one",
+        )
+        self.assertIn("待确认候选", out[0])
+        candidate = out[0].split("待确认候选 ")[1].split("\n")[0].strip()
+
+        denied = say(
+            self.plugin,
+            f"/cyrene_confirm {candidate}",
+            session="session-A",
+            platform="platform-two",
+        )
+        self.assertIn("拒绝", denied[0])
+
+        # 原平台仍可确认
+        ok = say(
+            self.plugin,
+            f"/cyrene_confirm {candidate}",
+            session="session-B",
+            platform="platform-one",
+        )
+        self.assertIn("已确认承诺", ok[0])
 
 
 if __name__ == "__main__":

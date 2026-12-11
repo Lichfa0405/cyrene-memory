@@ -118,6 +118,7 @@ class CommitmentEntry:
         message_id: str,
         text: str,
         occurred_at: datetime,
+        namespace_id: str | None = None,
     ) -> CandidateTicket:
         intake = self._ensure_runtime()
         event = intake.record_input(
@@ -131,9 +132,11 @@ class CommitmentEntry:
         )
         candidate = intake.propose(event.event_id)
         with self._lock:
-            # 候选归属记成 (主体, 发起账号)：同一主体换会话可确认，换账号不行。
+            # 候选归属记成 (主体, 平台, 账号)：同平台同账号换会话可确认；
+            # 换账号或换平台都不行——不同平台的数字 ID 可能撞号。
             self._candidates[candidate.candidate_id] = (
                 candidate.subject_id,
+                str(namespace_id or ""),
                 str(participant_id),
             )
         return CandidateTicket(
@@ -148,16 +151,19 @@ class CommitmentEntry:
         subject_id: str,
         candidate_id: str,
         participant_id: str | None = None,
+        namespace_id: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             owner = self._candidates.get(candidate_id)
         if owner is None:
             raise CommitmentEntryError("未知候选：可能已重启，请重新登记")
-        owner_subject, owner_participant = owner
+        owner_subject, owner_namespace, owner_participant = owner
         if owner_subject != subject_id:
             raise CommitmentEntryError("候选不属于当前身份，拒绝确认")
         if participant_id is not None and owner_participant != str(participant_id):
             raise CommitmentEntryError("候选由其他账号登记，拒绝代确认")
+        if namespace_id is not None and owner_namespace != str(namespace_id):
+            raise CommitmentEntryError("候选在其他平台登记，拒绝跨平台代确认")
         intake = self._ensure_runtime()
         confirmed = intake.confirm(candidate_id)
         with self._lock:

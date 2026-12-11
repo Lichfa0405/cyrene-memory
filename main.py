@@ -166,6 +166,7 @@ class CyreneMemoryPlugin(Star):
                 message_id=message_id_for(session_id, timestamp, text),
                 text=text,
                 occurred_at=occurred_at_for(timestamp),
+                namespace_id=_namespace,
             )
         except CommitmentEntryError as e:
             yield event.plain_result(f"登记失败：{e}")
@@ -192,6 +193,7 @@ class CyreneMemoryPlugin(Star):
             result = self.commitments.confirm(
                 subject_id=subject,
                 participant_id=ident[1],
+                namespace_id=ident[3],
                 candidate_id=parts[1].strip(),
             )
         except CommitmentEntryError as e:
