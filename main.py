@@ -14,6 +14,13 @@ from .embedding_engine import EmbeddingEngine, vector_to_blob, blob_to_vector, c
 from .recall import recall as recall_evidence
 from .page_api import CyrenePageApi
 
+from .commitment_entry import (
+    CommitmentEntry,
+    CommitmentEntryError,
+    message_id_for,
+    occurred_at_for,
+)
+
 
 @register("astrbot_plugin_cyrene_memory", "Lichfa0405", "基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory", "v2.1.2", "https://github.com/Lichfa0405/astrbot_plugin_cyrene_memory")
 class CyreneMemoryPlugin(Star):
@@ -30,6 +37,9 @@ class CyreneMemoryPlugin(Star):
         self._qvec_ttl = 300.0
         self._qvec_max = 64
         self._embed_cooldown_until = 0.0
+
+        # 承诺录入入口：未配授权映射则保持关闭，三个命令一律不响应
+        self.commitments = self._build_commitment_entry(config)
 
         inj = config.get("memory_injection", {})
         self.inject_enabled = inj.get("enabled", True)
@@ -49,6 +59,171 @@ class CyreneMemoryPlugin(Star):
                 logger.info("[Cyrene Memory] 官方页面 API 已注册")
             except Exception as e:
                 logger.warning(f"[Cyrene Memory] 页面 API 注册失败: {e}")
+
+    # ---------- 承诺入口 ----------
+    def _build_commitment_entry(self, config: dict):
+        """按授权映射与 Core 库路径构造承诺入口；缺映射则返回 None。"""
+
+        raw_map = config.get("commitment_subject_map")
+        if raw_map is None:
+            raw_map = config.get("core_shadow_subject_map")
+        if isinstance(raw_map, str):
+            try:
+                raw_map = json.loads(raw_map) if raw_map.strip() else None
+            except Exception:
+                raw_map = None
+        subject_map: dict[str, dict[str, str]] = {}
+        if isinstance(raw_map, dict):
+            for namespace, actors in raw_map.items():
+                if not isinstance(actors, dict):
+                    continue
+                inner = {
+                    str(actor): str(subject)
+                    for actor, subject in actors.items()
+                    if str(actor).strip() and str(subject).strip()
+                }
+                if inner:
+                    subject_map[str(namespace)] = inner
+        if not subject_map:
+            return None
+        db_path = str(
+            config.get("commitment_db") or config.get("core_shadow_db") or ""
+        ).strip()
+        if not db_path:
+            logger.warning("[Cyrene Memory] 承诺入口缺少 commitment_db，保持关闭")
+            return None
+        try:
+            entry = CommitmentEntry(db_path, subject_map, logger=logger)
+        except CommitmentEntryError as e:
+            logger.warning(f"[Cyrene Memory] 承诺入口初始化失败: {e}")
+            return None
+        logger.info("[Cyrene Memory] 承诺入口已启用（仅授权私聊）")
+        return entry
+
+    @staticmethod
+    def _normalize_actor(value):
+        """把宿主 sender id 规范成字符串；布尔值不算 actor。"""
+
+        if isinstance(value, bool):
+            return ""
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, str):
+            return value.strip()
+        return ""
+
+    def _commit_identity(self, event):
+        """从可信事件字段取身份；群聊与非授权身份一律返回 None。"""
+
+        if event is None or self.commitments is None:
+            return None
+        if not self._is_private_chat(event):
+            return None
+        raw_actor = event.get_sender_id()
+        if not raw_actor:
+            sender = getattr(getattr(event, "message_obj", None), "sender", None)
+            raw_actor = getattr(sender, "user_id", None)
+        actor = self._normalize_actor(raw_actor)
+        namespace = event.get_platform_id()
+        namespace = "" if namespace is None else str(namespace)
+        session_id = event.get_session_id()
+        session_id = "" if session_id is None else str(session_id)
+        if not actor or not session_id:
+            return None
+        subject = self.commitments.resolve_subject(namespace, actor)
+        if not subject:
+            return None
+        return subject, actor, session_id, namespace
+
+    def _commit_denied_reply(self):
+        """群聊里不吐露任何承诺信息；未授权身份也不解释原因。"""
+
+        return "这里不方便谈这类事，私聊找我吧。"
+
+    @filter.command("cyrene_commit")
+    async def cyrene_commit(self, event: AstrMessageEvent):
+        """登记一句承诺原话，返回待确认候选（确认前查不到任何承诺）。"""
+
+        ident = self._commit_identity(event)
+        if ident is None:
+            yield event.plain_result(self._commit_denied_reply())
+            return
+        subject, actor, session_id, _namespace = ident
+        parts = event.message_str.strip().split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            yield event.plain_result("用法: /cyrene_commit 你的原话")
+            return
+        text = parts[1].strip()
+        try:
+            timestamp = float(event.message_obj.timestamp)
+        except Exception:
+            timestamp = time.time()
+        try:
+            ticket = self.commitments.record(
+                subject_id=subject,
+                participant_id=actor,
+                session_id=session_id,
+                message_id=message_id_for(session_id, timestamp, text),
+                text=text,
+                occurred_at=occurred_at_for(timestamp),
+            )
+        except CommitmentEntryError as e:
+            yield event.plain_result(f"登记失败：{e}")
+            return
+        yield event.plain_result(
+            f"已登记，待确认候选 {ticket.candidate_id}\n原话：{ticket.text}\n"
+            f"用 /cyrene_confirm {ticket.candidate_id} 确认"
+        )
+
+    @filter.command("cyrene_confirm")
+    async def cyrene_confirm(self, event: AstrMessageEvent):
+        """由候选所属身份显式确认，确认后才写入承诺。"""
+
+        ident = self._commit_identity(event)
+        if ident is None:
+            yield event.plain_result(self._commit_denied_reply())
+            return
+        subject = ident[0]
+        parts = event.message_str.strip().split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            yield event.plain_result("用法: /cyrene_confirm 候选ID")
+            return
+        try:
+            result = self.commitments.confirm(
+                subject_id=subject, candidate_id=parts[1].strip()
+            )
+        except CommitmentEntryError as e:
+            yield event.plain_result(f"确认失败：{e}")
+            return
+        suffix = "（此前已确认，幂等返回）" if result["already_confirmed"] else ""
+        yield event.plain_result(f"已确认承诺 {result['commitment_id']}{suffix}\n{result['text']}")
+
+    @filter.command("cyrene_commitments")
+    async def cyrene_commitments(self, event: AstrMessageEvent):
+        """按当前身份找回已确认的承诺，并列出出处。"""
+
+        ident = self._commit_identity(event)
+        if ident is None:
+            yield event.plain_result(self._commit_denied_reply())
+            return
+        subject = ident[0]
+        parts = event.message_str.strip().split(maxsplit=1)
+        query = parts[1].strip() if len(parts) > 1 and parts[1].strip() else "承诺"
+        try:
+            hits = self.commitments.find(subject_id=subject, query=query)
+        except CommitmentEntryError as e:
+            yield event.plain_result(f"查询失败：{e}")
+            return
+        if not hits:
+            yield event.plain_result("没有找到已确认的承诺。")
+            return
+        lines = ["【已确认承诺】"]
+        for i, hit in enumerate(hits, 1):
+            refs = "、".join(
+                f"{r['session_id']}#{r['message_id']}" for r in hit["source_refs"]
+            ) or "无出处"
+            lines.append(f"{i}. {hit['text']}  ← 出处 {refs}")
+        yield event.plain_result("\n".join(lines))
 
     # ---------- 记忆注入钩子 ----------
     @filter.on_llm_request()
@@ -163,6 +338,13 @@ class CyreneMemoryPlugin(Star):
             logger.info(f"[Cyrene Memory] 已取消 {len(pending)} 个后台任务")
         self._bg_tasks.clear()
         self._qvec_cache.clear()
+        # 承诺入口持有 Core runtime，卸载时关掉，别留句柄
+        if getattr(self, "commitments", None) is not None:
+            try:
+                self.commitments.close()
+            except Exception as e:
+                logger.warning(f"[Cyrene Memory] 关闭承诺入口失败: {e}")
+            self.commitments = None
         try:
             await super().terminate()
         except Exception:
