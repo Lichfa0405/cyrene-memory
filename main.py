@@ -22,7 +22,7 @@ from .commitment_entry import (
 )
 
 
-@register("astrbot_plugin_cyrene_memory", "Lichfa0405", "基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory", "v2.1.2", "https://github.com/Lichfa0405/astrbot_plugin_cyrene_memory")
+@register("astrbot_plugin_cyrene_memory", "Lichfa0405", "基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory", "v2.1.3", "https://github.com/Lichfa0405/cyrene-memory")
 class CyreneMemoryPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
@@ -1379,7 +1379,7 @@ x assistant（昔涟）提出的方案、规则、承诺、代码设计 —— �
 
 【可以写进 l0】
 v 稳定习惯：习惯先备份再动手 / 偏好实用够用即止
-v 身份与环境：大二电子信息学院 / WSL 测试机在 100.64.0.2
+v 身份与环境：星河天文馆讲解员 / 演示机地址为 192.0.2.42（虚构示例）
 v 偏好与忌讳：渲染图一律浅色主题 / 讨厌被反复追问
 
 【关于 l2 —— 记人，不记活】
