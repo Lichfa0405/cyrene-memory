@@ -10,6 +10,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "acceptance"))
@@ -91,18 +92,17 @@ def plugin_call(plugin, content, session, actor):
 
 class CommitmentWiringTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory(prefix="commitment-wiring-")
-        self.db = str(Path(self.tmp.name) / "core.db")
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="commitment-wiring-")))
+        self.db = str(directory / "core.db")
         from cyrene_mind.runtime import build_runtime
 
         build_runtime(self.db).close()  # 建表，模拟一个空的隔离 Core 库
-        os.environ["CYRENE_DB"] = str(Path(self.tmp.name) / "plugin.db")
-        self.plugin = plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), config(self.db))
+        with patch.dict(os.environ, CYRENE_DB=str(directory / "plugin.db")):
+            self.plugin = plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), config(self.db))
 
     def tearDown(self) -> None:
         if getattr(self.plugin, "commitments", None) is not None:
             self.plugin.commitments.close()
-        self.tmp.cleanup()
 
     def test_full_flow(self) -> None:
         # 1. 会话 A 登记一句承诺，拿到待确认候选
