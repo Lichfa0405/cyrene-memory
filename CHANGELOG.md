@@ -3,6 +3,10 @@
 规则：每次改动插件代码都递增 metadata.yaml 的 version，并在本文件顶部追加一条。
 任何 CREATE / ALTER / 索引变更还要同步递增 storage.py 的 SCHEMA_VERSION。
 
+## v2.1.3 — 候选，未发布
+
+- 将反思提示中的环境示例替换为明确虚构的场景和文档保留地址，不改实际配置。
+
 ## v2.1.2 — 2026-11-30
 recall.py 补跨用户隔离（不改变排序行为，实测十题逐题一致）：
 1. auto_facts 专名路 A / A2 补 user_id 过滤
