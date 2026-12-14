@@ -19,6 +19,11 @@ import re
 import sqlite3
 import struct
 
+if __package__:
+    from .extractor import extract
+else:
+    from extractor import extract
+
 RRF_K = 60
 VEC_MIN_SIM = 0.5      # 原文向量最低相似度（低于此不入池）
 
@@ -54,9 +59,18 @@ _LAST_DEBUG = {}
 SYMBOL_BONUS = 0.05
 MAX_EVENT_CANDIDATES = 400
 
+# 两路查询都在截断前校验归属和证据；不可核实的专名不影响原文独立命中。
+_VERIFIED_FACTS = """
+    SELECT f.kind, f.value, f.surface
+    FROM auto_facts AS f
+    JOIN event_stream AS e ON e.id = f.event_id AND e.user_id = f.user_id
+    WHERE f.user_id = ? AND e.kind = 'chat'
+      AND cyrene_fact_matches(f.kind, f.value, f.surface, e.content)
+"""
+
 _STOP = {
     "什么", "怎么", "哪个", "哪些", "为什么", "多少", "是不是", "有没有", "一下",
-    "我们", "咱们", "现在", "之前", "上次", "那次", "这个", "那个", "哪个", "怎么配",
+    "我们", "咱们", "现在", "之前", "上次", "那次", "这个", "那个", "怎么配",
     "是什么", "干什么", "怎么才算", "在哪儿", "从哪儿", "几点",
 }
 
@@ -69,6 +83,22 @@ _SYM = re.compile(
     r"|\b(?:DL\d{6}|U\d{2}G\d{5}\.\d{2}|20\d{8})\b"
     r"|\b\d{1,2}:\d{2}\b"
 )
+
+
+def _fact_matches(kind, value, surface, content):
+    """旧记录可缺片段，但有片段时须出自原文，专名值也须独立核对。"""
+    if not isinstance(content, str) or not isinstance(value, str) or not value.strip():
+        return False
+    if surface not in (None, "") and (
+        not isinstance(surface, str) or not surface.strip() or surface not in content
+    ):
+        return False
+    if value in content:
+        return True
+    # 错误码、命令可能经过归一化（如 HTTP: 401 → HTTP 401），只对这种情况重提取。
+    return kind in ("error", "cmd") and any(
+        k == kind and v == value for k, v, _ in extract(content)
+    )
 
 
 def _zh_tokens(q: str):
@@ -114,7 +144,7 @@ def _window(text: str, needles, width: int = 600) -> str:
 
 
 
-def _too_weak(conn, query: str, syms, names, zhs) -> bool:
+def _too_weak(conn, user_id, query: str, syms, names, zhs) -> bool:
     """判断这个问题值不值得召回。
 
     依据：真实对话里「希望顺利」「好的」这类短句也会触发召回，把几年前的事件硬拉进来，
@@ -128,8 +158,8 @@ def _too_weak(conn, query: str, syms, names, zhs) -> bool:
         return True
     for t in zhs:
         df = conn.execute(
-            "SELECT COUNT(*) FROM event_stream WHERE kind='chat' AND content LIKE ? ESCAPE '\\'",
-            (_like(t),)
+            "SELECT COUNT(*) FROM event_stream WHERE kind='chat' AND user_id=? AND content LIKE ? ESCAPE '\\'",
+            (user_id, _like(t))
         ).fetchone()[0]
         if df <= 200:          # 至少命中一个不那么烂大街的词
             return False
@@ -143,7 +173,10 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
     ref:    可回查的标识（event_stream.id 或 表名:id）
     """
     query = (query or "").strip()
-    if not query:
+    if not query or not user_id or type(user_id) not in (str, int):
+        return []
+    user_id = str(user_id)
+    if not user_id.strip() or not user_id.isprintable():
         return []
     syms = _sym_tokens(query)
     zhs = _zh_tokens(query)
@@ -163,16 +196,18 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
             docs[key]["why"].add(why)
 
     try:
-        if _too_weak(conn, query, syms, names, zhs):
+        if _too_weak(conn, user_id, query, syms, names, zhs):
             return []
+        if syms or names:
+            conn.create_function("cyrene_fact_matches", 4, _fact_matches)
 
         # ---------- 专名路 A：auto_facts 命中 ----------
         if syms:
-            ph = " OR ".join(["value LIKE ? ESCAPE '\\'"] * len(syms))
+            ph = " OR ".join(["f.value LIKE ? ESCAPE '\\'"] * len(syms))
             args = [_like(s) for s in syms]
             for r in conn.execute(
-                f"SELECT kind, value, surface, event_id, hits FROM auto_facts WHERE user_id=? AND ({ph})"
-                f" ORDER BY hits DESC LIMIT 20", [user_id] + args
+                _VERIFIED_FACTS + f" AND ({ph}) ORDER BY f.hits DESC, f.id ASC LIMIT 20",
+                [user_id] + args
             ):
                 ref = f"fact:{r['kind']}:{r['value']}"
                 remember("fact", ref, f"{r['value']}（出现在原文：{r['surface'] or '—'}）", "专名库")
@@ -180,13 +215,13 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
 
         # ---------- 专名路 A2：问句里的英文名（openlist、dsh…）去专名库的原文片段里找 ----------
         if names:
-            ph = " OR ".join(["value LIKE ? ESCAPE '\\' OR surface LIKE ? ESCAPE '\\'"] * len(names))
+            ph = " OR ".join(["f.value LIKE ? ESCAPE '\\' OR f.surface LIKE ? ESCAPE '\\'"] * len(names))
             args = []
             for n in names:
                 args.extend([_like(n), _like(n)])
             for r in conn.execute(
-                f"SELECT kind, value, surface, hits FROM auto_facts WHERE user_id=? AND ({ph})"
-                f" ORDER BY hits DESC LIMIT 10", [user_id] + args
+                _VERIFIED_FACTS + f" AND ({ph}) ORDER BY f.hits DESC, f.id ASC LIMIT 10",
+                [user_id] + args
             ):
                 ref = f"fact:{r['kind']}:{r['value']}"
                 remember("fact", ref, f"{r['value']}（出现在原文：{r['surface'] or '—'}）", "名号关联")
@@ -208,7 +243,6 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
             ph = " OR ".join(["content LIKE ? ESCAPE '\\'"] * len(zhs))
             args = [_like(s) for s in zhs]
             # 稀有词加权：出现得越少的词，命中它越说明贴题
-            import math
             w = {}
             for t in zhs:
                 df = conn.execute(
@@ -235,7 +269,7 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
             for r in conn.execute(
                 "SELECT e.record_id, e.vector FROM embeddings e"
                 " JOIN event_stream s ON s.id = e.record_id"
-                " WHERE e.record_type='event' AND s.user_id=?", (user_id,)
+                " WHERE e.record_type='event' AND s.kind='chat' AND s.user_id=?", (user_id,)
             ):
                 sim = _cos(query_vector, _blob_to_vec(r["vector"]))
                 if sim >= VEC_MIN_SIM:
@@ -243,7 +277,8 @@ def recall(storage, user_id: str, query: str, limit: int = 12, budget_chars: int
             scored.sort(reverse=True)
             for sim, rid in scored[:8]:
                 r = conn.execute(
-                    "SELECT content FROM event_stream WHERE id=?", (rid,)).fetchone()
+                    "SELECT content FROM event_stream WHERE id=? AND kind='chat' AND user_id=?",
+                    (rid, user_id)).fetchone()
                 if r and r["content"]:
                     remember("event", f"event:{rid}", r["content"], f"语义{sim:.2f}")
                     ranks["vec"].append((f"event:{rid}", "event", None))
