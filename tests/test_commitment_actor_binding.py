@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "acceptance"))
@@ -57,8 +59,19 @@ def event(content: str, *, session: str, actor: str = ACTOR_A, platform: str = N
     return item
 
 
-def _make_plugin(db: str):
-    return plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), config(db))
+def _make_plugin(case: unittest.TestCase, mapping=None):
+    directory = Path(case.enterContext(tempfile.TemporaryDirectory()))
+    core_db = directory / "core.db"
+    core_db.touch()  # Core 只认已存在的库文件，空库也行
+    cfg = config(str(core_db))
+    if mapping is not None:
+        cfg["commitment_subject_map"] = json.dumps(mapping)
+    # 插件库和 Core 库独立；仅构造插件时覆盖环境，不使用宿主默认库。
+    with patch.dict(os.environ, CYRENE_DB=str(directory / "plugin.db")):
+        plugin = plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), cfg)
+    if plugin.commitments is not None:
+        case.addCleanup(plugin.commitments.close)
+    return plugin
 
 
 def say(plugin, command: str, *, session: str, actor: str = ACTOR_A, platform: str = NAMESPACE):
@@ -78,11 +91,7 @@ def say(plugin, command: str, *, session: str, actor: str = ACTOR_A, platform: s
 
 class CrossActorConfirmTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = str(Path(self.tmp.name) / "core.db")
-        Path(self.db).touch()  # Core 只认已存在的库文件，空库也行
-        self.plugin = _make_plugin(self.db)
-        self.addCleanup(self.tmp.cleanup)
+        self.plugin = _make_plugin(self)
 
     def test_other_actor_cannot_confirm(self):
         out = say(self.plugin, "/cyrene_commit 周六把志愿时长证明交了", session="session-A")
@@ -115,18 +124,12 @@ class CrossPlatformConfirmTest(unittest.TestCase):
     """两个平台里发送者 ID 恰好相同，也不能互相代确认。"""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = str(Path(self.tmp.name) / "core.db")
-        Path(self.db).touch()
-        cfg = config(self.db)
         # 两个平台各有一个同 ID 账号，映射到同一主体
         mapping = {
             "platform-one": {ACTOR_A: SUBJECT},
             "platform-two": {ACTOR_A: SUBJECT},
         }
-        cfg["commitment_subject_map"] = json.dumps(mapping)
-        self.plugin = plugin_mod.CyreneMemoryPlugin(types.SimpleNamespace(), cfg)
-        self.addCleanup(self.tmp.cleanup)
+        self.plugin = _make_plugin(self, mapping)
 
     def test_other_platform_cannot_confirm(self):
         out = say(
