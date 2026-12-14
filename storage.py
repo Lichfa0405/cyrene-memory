@@ -1,6 +1,10 @@
+import hashlib
+import json
+import math
 import os
-import time
 import sqlite3
+import time
+from contextlib import closing
 
 try:
     from astrbot.api import logger
@@ -738,25 +742,114 @@ class CyreneStorage:
             conn.close()
 
     # ---------- Tasks (状态机) ----------
-    def upsert_task(self, user_id: str, title: str, status: str = "active", summary: str = ""):
+    @staticmethod
+    def _next_task_time(previous: float | None) -> float:
+        # SQLite REAL 能保存下一格浮点数；同一时刻或时钟回拨时也不能复用旧版本。
         now = time.time()
-        conn = self._conn()
-        try:
-            # 检查是否存在同名且未完成的任务
-            row = conn.execute("SELECT id FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'", (user_id, title)).fetchone()
+        if previous is not None:
+            now = max(now, math.nextafter(previous, math.inf))
+        if not math.isfinite(now):
+            raise sqlite3.DataError("invalid task timestamp")
+        return now
+
+    def upsert_task(self, user_id: str, title: str, status: str = "active", summary: str = ""):
+        """保留按标题写入的旧接口；它会使旧快照失效，但本身不校验调用者的版本。"""
+        with closing(self._conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT id, updated_at FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'",
+                (user_id, title),
+            ).fetchone()
+            now = self._next_task_time(row["updated_at"] if row else None)
             if row:
                 conn.execute(
-                    "UPDATE tasks SET status = ?, summary = ?, updated_at = ? WHERE id = ?",
-                    (status, summary, now, row["id"])
+                    "UPDATE tasks SET status = ?, summary = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+                    (status, summary, now, row["id"], user_id),
                 )
             else:
                 conn.execute(
                     "INSERT INTO tasks (user_id, title, status, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (user_id, title, status, summary, now, now)
+                    (user_id, title, status, summary, now, now),
                 )
-            conn.commit()
-        finally:
-            conn.close()
+
+    @staticmethod
+    def _valid_task_text(value: object) -> bool:
+        if not isinstance(value, str) or "\x00" in value:
+            return False
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        return True
+
+    def _valid_task_key(self, user_id: str, task_id: int) -> bool:
+        return (
+            self._valid_task_text(user_id) and bool(user_id.strip())
+            and type(task_id) is int and 0 < task_id < 2**63
+        )
+
+    @staticmethod
+    def _task_snapshot(conn, user_id: str, task_id: int) -> dict | None:
+        row = conn.execute(
+            "SELECT id, title, status, summary, updated_at FROM tasks WHERE id = ? AND user_id = ?",
+            (task_id, user_id),
+        ).fetchone()
+        if row is None:
+            return None
+        task = dict(row)
+        # 版本是内容与主体绑定的不透明比较值，不可作为身份凭证或排序键。
+        payload = json.dumps([user_id, task], sort_keys=True).encode()
+        task["revision"] = hashlib.sha256(payload).hexdigest()
+        return task
+
+    def get_task_snapshot(self, user_id: str, task_id: int) -> dict | None:
+        """按 get_all_tasks 返回的稳定 id 读取；越权、无效、缺失均不返回记录。"""
+        if not self._valid_task_key(user_id, task_id):
+            return None
+        with closing(self._conn()) as conn:
+            return self._task_snapshot(conn, user_id, task_id)
+
+    def update_task_if_current(self, user_id: str, task_id: int, expected_revision: str,
+                               *, summary: str | None = None, status: str | None = None) -> dict:
+        """按快照比较后更新；冲突须重新读取，不按标题回退，不自动重开已完成任务。
+
+        None 保留该字段；提供 summary 时整段替换，不做字段合并，空串清空摘要。
+        仅 updated / unchanged 返回 task。旧版程序或直接写 SQL 不保证时间单调，
+        若其完整还原旧内容与时间，无法区分这次回退与从未修改。
+        """
+        if (
+            not self._valid_task_key(user_id, task_id)
+            or not self._valid_task_text(expected_revision) or not expected_revision
+            or (summary is None and status is None)
+            or (summary is not None and not self._valid_task_text(summary))
+            or status not in (None, "active", "paused", "done")
+        ):
+            return {"status": "invalid"}
+
+        with closing(self._conn()) as conn, conn:
+            # 必须在读取版本前拿写锁，跨进程也只有一个写者能用同一版本提交变更。
+            conn.execute("BEGIN IMMEDIATE")
+            task = self._task_snapshot(conn, user_id, task_id)
+            if task is None:
+                return {"status": "not_found"}
+            if task["revision"] != expected_revision:
+                return {"status": "conflict"}
+            if task["status"] not in ("active", "paused"):
+                return {"status": "closed"}
+            new_summary = task["summary"] if summary is None else summary
+            new_status = task["status"] if status is None else status
+            if (new_summary, new_status) == (task["summary"], task["status"]):
+                return {"status": "unchanged", "task": task}
+
+            now = self._next_task_time(task["updated_at"])
+            result = conn.execute(
+                "UPDATE tasks SET summary = ?, status = ?, updated_at = ? "
+                "WHERE id = ? AND user_id = ? AND updated_at IS ?",
+                (new_summary, new_status, now, task_id, user_id, task["updated_at"]),
+            )
+            if result.rowcount != 1:
+                return {"status": "conflict"}
+            return {"status": "updated", "task": self._task_snapshot(conn, user_id, task_id)}
 
     def get_active_tasks(self, user_id: str, limit: int = 5):
         conn = self._conn()
