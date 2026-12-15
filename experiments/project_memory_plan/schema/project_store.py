@@ -84,6 +84,14 @@ class Snapshot:
     _binding_cursor: int = field(compare=False)
 
 
+@dataclass(frozen=True, repr=False)
+class PublicationStamp:
+    """Internal freshness metadata, NOT a token, route or authorization."""
+    event_id: int
+    published_revision: int
+    _project_key: str
+
+
 _FIELDS = ("progress", "blocker", "next_step", "deadline")
 _APP = 1129927245
 _TABLES = ("projects", "binding_events", "project_refs", "state_versions", "share_events")
@@ -356,10 +364,16 @@ class Store:
 
     @staticmethod
     def _last_share(db, key, recipient):
-        return db.execute("""SELECT * FROM share_events
+        return db.execute("""SELECT event_id,writer_binding_id,target_epoch,action,
+                                    source_revision,published_revision FROM share_events
                              WHERE project_key=? AND target_namespace=? AND target_account=?
                                AND target_session_id=? ORDER BY event_id DESC LIMIT 1""",
                           (key, *recipient.key)).fetchone()
+
+    @staticmethod
+    def _approved_text(db, event_id):
+        return db.execute("""SELECT approved_progress FROM share_events
+                             WHERE event_id=? AND action='publish'""", (event_id,)).fetchone()[0]
 
     @staticmethod
     def _candidate(db, current, text):
@@ -378,11 +392,12 @@ class Store:
     @staticmethod
     def _append_share(db, owner, recipient, epoch, action, source, public, text):
         binding, key = owner
-        db.execute("""INSERT INTO share_events(
-                         project_key,writer_binding_id,target_namespace,target_account,target_session_id,
-                         target_epoch,action,source_revision,published_revision,approved_progress)
-                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                   (key, binding, *recipient.key, epoch, action, source, public, text))
+        return db.execute("""
+            INSERT INTO share_events(
+                project_key,writer_binding_id,target_namespace,target_account,target_session_id,
+                target_epoch,action,source_revision,published_revision,approved_progress)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (key, binding, *recipient.key, epoch, action, source, public, text)).lastrowid
 
     def grant(self, session, snapshot, recipient, approved_progress):
         """Only after the caller verifies a same-owner link AND exact-text approval.
@@ -391,42 +406,134 @@ class Store:
         A publication is not a project binding. Changing private text never
         refreshes or removes an existing publication.
         """
+        return self._publish(session, snapshot, recipient, approved_progress, reissue=False)[0]
+
+    def _publish(self, session, snapshot, recipient, approved_progress, *, reissue=True):
+        """Host-only. A fresh explicit approval rotates the event even for identical text.
+
+        The original grant() API keeps its no-op semantics. A stale approval never
+        gets a stamp, including when another connection revoked the same preview.
+        """
         if not _private(recipient) or session == recipient:
-            return "not_found"
+            return "not_found", None
         with self._tx(True) as db:
             current = self._snapshot(db, session)
             failure = self._match(current, snapshot)
             if failure:
-                return failure
+                return failure, None
             epoch, bound = self._binding(db, recipient)
             if (bound or epoch > snapshot._binding_cursor
                     or current._share_cursor != snapshot._share_cursor):
-                return "conflict"  # includes a delayed replay after revocation
+                return "conflict", None
             if not current.progress or not self._candidate(db, current, approved_progress):
-                return "invalid"
-            last = self._last_share(db, current._project_key, recipient)
-            if (last and last["action"] == "publish" and last["target_epoch"] == epoch
-                    and last["source_revision"] == current.revision
-                    and last["approved_progress"] == approved_progress):
-                return "unchanged"
-            public = (last["published_revision"] if last else 0) + 1
-            self._append_share(db, (current._binding_id, current._project_key), recipient,
-                               epoch, "publish", current.revision, public, approved_progress)
-            return "updated"
+                return "invalid", None
+            key = current._project_key
+            if reissue:
+                # Narrow ticket 02 fixture guard. A common label may overmatch;
+                # this cannot replace the host's exact-text review.
+                metadata = db.execute("SELECT project_id,label FROM projects WHERE project_key=?",
+                                      (key,)).fetchone()
+                if any(value.casefold() in approved_progress.casefold() for value in metadata):
+                    return "invalid", None
+            else:
+                last = self._last_share(db, key, recipient)
+                if (last and last["action"] == "publish" and last["target_epoch"] == epoch
+                        and last["source_revision"] == current.revision
+                        and self._approved_text(db, last["event_id"]) == approved_progress):
+                    return "unchanged", None
+            # Only real publications count. A pre-publication revoke reserves
+            # revision 1 in its private row but must not advance the public counter.
+            previous = db.execute("""SELECT published_revision FROM share_events
+                                     WHERE project_key=? AND target_namespace=? AND target_account=?
+                                       AND target_session_id=? AND action='publish'
+                                     ORDER BY event_id DESC LIMIT 1""", (key, *recipient.key)).fetchone()
+            public = (previous[0] if previous else 0) + 1
+            event = self._append_share(db, (current._binding_id, key), recipient,
+                                       epoch, "publish", current.revision, public, approved_progress)
+            return "updated", PublicationStamp(event, public, key)
 
-    def revoke(self, session, recipient):
+    def revoke(self, session, recipient, *, expected_project=None):
+        """Revoke only from a current owner binding; never redirect a scoped request.
+
+        Ticket 02 supplies an exact project. Even if no publication is active,
+        fence outstanding previews whenever a private revision exists. Without
+        a revision there can be no valid preview. Legacy unscoped calls keep
+        their no-op behavior.
+        """
         if not _private(recipient):
             return "not_found"
         with self._tx(True) as db:
             owner = self._owner(db, session)
             if not owner:
                 return "not_found"
+            if expected_project is not None and (
+                    type(expected_project) is not Project or self._find(db, expected_project) != owner[1]):
+                return "not_found"
             last = self._last_share(db, owner[1], recipient)
-            if not last or last["action"] != "publish":
-                return "unchanged"
-            self._append_share(db, owner, recipient, last["target_epoch"], "revoke",
-                               last["source_revision"], last["published_revision"], None)
+            if last:
+                if last["action"] == "revoke" and expected_project is None:
+                    return "unchanged"
+                epoch = last["target_epoch"]
+                revision, public = last["source_revision"], last["published_revision"]
+            else:
+                if expected_project is None:
+                    return "unchanged"
+                revision = db.execute("SELECT MAX(revision) FROM state_versions WHERE project_key=?",
+                                      (owner[1],)).fetchone()[0]
+                if not revision:
+                    return "unchanged"
+                epoch, _ = self._binding(db, recipient)
+                public = 1  # required by v1 DDL, never a visible publication
+            self._append_share(db, owner, recipient, epoch, "revoke", revision, public, None)
             return "updated"
+
+    def _publication(self, db, recipient, project):
+        """Metadata only. Resolve the exact slot BEFORE testing its latest action."""
+        if not _private(recipient) or type(project) is not Project:
+            return None
+        key = self._find(db, project)
+        epoch, bound = self._binding(db, recipient)
+        if not key or bound:
+            return None
+        last = self._last_share(db, key, recipient)
+        if not last or last["action"] != "publish" or last["target_epoch"] != epoch:
+            return None
+        # The original private window must not have been unbound or rebound,
+        # even if the owner later chose the same project in that same window.
+        live = db.execute("""
+            SELECT 1 FROM binding_events AS source
+            WHERE source.binding_id=? AND source.project_key=?
+              AND source.namespace=? AND source.account=?
+              AND NOT EXISTS (
+                  SELECT 1 FROM binding_events AS newer
+                  WHERE newer.namespace=source.namespace AND newer.account=source.account
+                    AND newer.session_id=source.session_id AND newer.binding_id>source.binding_id)
+            """, (last["writer_binding_id"], key, *project.key[:2])).fetchone()
+        if not live:
+            return None
+        return PublicationStamp(last["event_id"], last["published_revision"], key)
+
+    def _prepare_shared(self, recipient, project):
+        """Host metadata probe, not permission to use a cached result."""
+        with self._tx() as db:
+            return self._publication(db, recipient, project)
+
+    def _deliver_shared(self, recipient, project, stamp, emit):
+        """Serialize final recheck and synchronous in-process handoff with revoke.
+
+        The host must still check its current identity, route, policy and expiry.
+        Only the trusted local callback receives the approved text. The callback
+        must finish the handoff here: no I/O, queues, awaits or nested DB calls.
+        Once handed off, a result cannot be recalled. This is NOT an external
+        transport guarantee. Storage errors propagate; never fall back to cache.
+        """
+        if type(stamp) is not PublicationStamp:
+            return None
+        with self._tx(True) as db:
+            current = self._publication(db, recipient, project)
+            if current is None or current != stamp:
+                return None
+            return emit(self._approved_text(db, current.event_id))
 
     def shared_card(self, recipient, project=None):
         """Use only a currently verified route. No owner data or references leave this read."""
