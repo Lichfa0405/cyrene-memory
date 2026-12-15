@@ -242,7 +242,7 @@ class Store:
                           VALUES(?,?,?,NULL)""", session.key)
             return "updated"
 
-    def add_ref(self, session, ref_id, source_ref):
+    def add_ref(self, session, ref_id, source_ref, *, expected_binding_id=None):
         """Only opaque, host-approved fixture IDs. Never interpret them as paths."""
         if not (_token(ref_id) and _token(source_ref)):
             return "invalid"
@@ -251,6 +251,11 @@ class Store:
             if not owner:
                 return "not_found"
             binding, key = owner
+            # A host may have checked a source permission against the previous
+            # binding. Even a rebind to the same project invalidates that check.
+            if expected_binding_id is not None and (
+                    type(expected_binding_id) is not int or expected_binding_id != binding):
+                return "conflict"
             old = db.execute("""SELECT ref_id,source_ref FROM project_refs
                                 WHERE project_key=? AND (ref_id=? OR source_ref=?)""",
                              (key, ref_id, source_ref)).fetchone()
@@ -294,6 +299,21 @@ class Store:
     def review(self, session):
         with self._tx() as db:
             return self._snapshot(db, session)
+
+    def _bound_details(self, session):
+        """Host-only identity, state and opaque references from ONE read snapshot."""
+        with self._tx() as db:
+            state = self._snapshot(db, session)
+            if state is None:
+                return None
+            key = state._project_key
+            project_id, label = db.execute(
+                "SELECT project_id, label FROM projects WHERE project_key=?", (key,)
+            ).fetchone()
+            refs = tuple((row[0], row[1]) for row in db.execute(
+                "SELECT ref_id, source_ref FROM project_refs WHERE project_key=? ORDER BY ref_id",
+                (key,)))
+            return project_id, label, state, refs
 
     def history(self, session):
         with self._tx() as db:
