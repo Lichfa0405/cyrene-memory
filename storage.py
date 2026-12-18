@@ -2,11 +2,7 @@ import os
 import time
 import sqlite3
 
-try:
-    from astrbot.api import logger
-except ImportError:
-    import logging
-    logger = logging.getLogger("cyrene_memory")
+from astrbot.api import logger
 
 DB_PATH = "/root/astrbot-data/data/plugin_data/astrbot_plugin_cyrene_memory/cyrene_memory.db"
 

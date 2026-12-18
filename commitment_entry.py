@@ -18,12 +18,14 @@
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
+from astrbot.api import logger
+
+_DEFAULT_LOGGER = logger
 
 __all__ = ["CommitmentEntry", "CommitmentEntryError", "CandidateTicket"]
 
@@ -49,12 +51,12 @@ class CommitmentEntry:
         db_path: str,
         subject_map: Mapping[str, Mapping[str, str]] | None,
         *,
-        logger: logging.Logger | None = None,
+        logger: Any = None,
         limit: int = 10,
     ) -> None:
         self._db_path = db_path
         self._subject_map = subject_map or {}
-        self._logger = logger or logging.getLogger(__name__)
+        self._logger = logger or _DEFAULT_LOGGER
         self._limit = limit
         self._lock = threading.RLock()
         self._runtime: Any = None

@@ -2,12 +2,7 @@ import os
 import sqlite3
 import time
 
-try:
-    from astrbot.api import logger
-except ImportError:
-    import logging
-    logger = logging.getLogger("cyrene_memory")
-    logging.basicConfig(level=logging.INFO)
+from astrbot.api import logger
 
 
 MAX_KEYWORD_TERMS = 8      # 关键词最多保留几个词

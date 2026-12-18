@@ -3,6 +3,11 @@
 规则：每次改动插件代码都递增 metadata.yaml 的 version，并在本文件顶部追加一条。
 任何 CREATE / ALTER / 索引变更还要同步递增 storage.py 的 SCHEMA_VERSION。
 
+## v2.1.3 — 2026-12-19
+插件市场审核修复：
+1. data_reader.py、storage.py、commitment_entry.py 统一仅从 astrbot.api 导入 logger，移除 logging.getLogger 与 logging.basicConfig 回退。
+2. 验证：公开主线相关回归通过；AstrBot 加载、记忆读写与承诺入口初始化通过。
+
 ## v2.1.2 — 2026-11-30
 recall.py 补跨用户隔离（不改变排序行为，实测十题逐题一致）：
 1. auto_facts 专名路 A / A2 补 user_id 过滤
