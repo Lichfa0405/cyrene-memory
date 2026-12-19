@@ -58,6 +58,9 @@ class AdapterConfig:
     course_aliases: dict[str, dict[str, Any]] = field(default_factory=dict)
     session_routes: dict[str, list[str] | str] = field(default_factory=dict)
     trace_path: str = ""
+    observe_path: str = ""
+    max_injection_chars: int = 3500
+    natural_experience_fallback: bool = False
     query_timeout_seconds: float = 2.0
 
     @classmethod
@@ -124,6 +127,9 @@ def build_config_from_settings(settings: dict[str, Any] | None, *, actor: str,
         course_aliases=adapter_settings.get("course_aliases") or {},
         session_routes=adapter_settings.get("session_routes") or {},
         trace_path=adapter_settings.get("trace_path", ""),
+        observe_path=adapter_settings.get("observe_path", "") or defaults.observe_path,
+        max_injection_chars=int(adapter_settings.get("max_injection_chars", defaults.max_injection_chars)),
+        natural_experience_fallback=bool(adapter_settings.get("natural_experience_fallback", defaults.natural_experience_fallback)),
         query_timeout_seconds=float(timeout),
     )
 
@@ -558,6 +564,8 @@ class EverOSAdapter:
             return {"enabled": False, "route": "disabled", "context": "", "sources": [],
                     "everos_calls": 0, "injection_chars": 0, "writes": 0}
         route = classify_query(query)
+        if route == "none" and self.config.natural_experience_fallback:
+            route = "experience"
         bound_routes = self._bound_routes(session)
         if bound_routes is not None and route not in bound_routes:
             out = {"enabled": False, "route": "disabled", "reason": "route_not_allowed",
@@ -566,6 +574,7 @@ class EverOSAdapter:
             self._trace(session, query, out)
             return out
         before = self.metrics["everos_calls"]
+        before_writes = self.metrics["everos_writes"]
         meta: dict[str, Any] = {"source": "none"}
         context = ""
         sources: list[str] = []
@@ -578,7 +587,8 @@ class EverOSAdapter:
             meta = {"source": "clarification_gate", "candidates": candidates, "writes": 0}
             out = {"enabled": True, "route": route, "context": "", "sources": [],
                    "clarify": "你是指哪一项任务？请先确认后再写。", "meta": meta,
-                   "everos_calls": 0, "injection_chars": 0, "writes": 0}
+                   "everos_calls": 0, "injection_chars": 0,
+                   "writes": self.metrics["everos_writes"] - before_writes}
             self._trace(session, query, out)
             return out
         fallback = False
@@ -618,13 +628,15 @@ class EverOSAdapter:
             out = {"enabled": False, "route": "fallback_everos_unavailable", "context": "",
                    "sources": [], "meta": meta, "fallback": "everos_unavailable",
                    "everos_calls": self.metrics["everos_calls"] - before,
-                   "injection_chars": 0, "writes": 0}
+                   "injection_chars": 0,
+                   "writes": self.metrics["everos_writes"] - before_writes}
             self._trace(session, query, out)
             return out
         out = {
             "enabled": True, "route": route, "context": context, "sources": sources,
             "meta": meta, "everos_calls": self.metrics["everos_calls"] - before,
-            "injection_chars": len(context), "writes": 0,
+            "injection_chars": len(context),
+            "writes": self.metrics["everos_writes"] - before_writes,
         }
         self._trace(session, query, out)
         return out
