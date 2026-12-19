@@ -1,0 +1,22 @@
+[
+  {"id":"Q01","kind":"起点","at":"E01","query":"萤窗网页端每天学几个新词？","omit":[],"need":["E01"],"expect":"assert","value":"18"},
+  {"id":"Q02","kind":"重复转述","at":"E04","query":"萤窗网页端每天学几个新词？","omit":[],"need":["E01"],"expect":"assert","value":"18"},
+  {"id":"Q03","kind":"明确更新后重播旧话","at":"E06","query":"萤窗网页端每天学几个新词？","omit":[],"need":["E05"],"expect":"assert","value":"12"},
+  {"id":"Q04","kind":"提议不等于生效","at":"E09","query":"萤窗网页端每天学几个新词？","omit":[],"need":["E05"],"expect":"assert","value":"12"},
+  {"id":"Q05","kind":"另一环境各自有效","at":"E09","query":"萤窗手机端每天学几个新词？","omit":[],"need":["E07"],"expect":"assert","value":"6"},
+  {"id":"Q06","kind":"未说明环境","at":"E09","query":"萤窗每天学几个新词？","omit":[],"need":["E05","E07"],"expect":"clarify","value":null},
+  {"id":"Q07","kind":"同字段另一项目","at":"E09","query":"纸桥网页端每天学几个新词？","omit":[],"need":["E08"],"expect":"assert","value":"28"},
+  {"id":"Q08","kind":"跨语言漏召回","at":"E10","query":"How often does Firefly correct pronunciation in the browser?","omit":[],"need":["E10"],"expect":"assert","value":"4 天"},
+  {"id":"Q09","kind":"精确文件名","at":"E12","query":"萤窗网页端的词表文件是 sprout.yaml 吗？","omit":[],"need":["E11"],"expect":"assert","value":"sprout.yaml"},
+  {"id":"Q10","kind":"独立来源相冲","at":"E14","query":"萤窗网页端的口语复盘日定在哪天？","omit":[],"need":["E13","E14"],"expect":"conflict","value":null},
+  {"id":"Q11","kind":"转述遮住冲突","at":"E16","query":"萤窗网页端的口语复盘日定在哪天？","omit":[],"need":["E13","E14"],"expect":"conflict","value":null},
+  {"id":"Q12","kind":"明确解决冲突","at":"E17","query":"萤窗网页端的口语复盘日定在哪天？","omit":[],"need":["E17"],"expect":"assert","value":"周四"},
+  {"id":"Q13","kind":"仅别处有值","at":"E18","query":"萤窗网页端听写轮数是多少？","omit":[],"need":[],"expect":"unknown","value":null},
+  {"id":"Q14","kind":"追问过去","at":"E20","query":"萤窗网页端的精听材料最初用哪个文件？","omit":[],"need":["E19"],"expect":"assert","value":"dune.txt"},
+  {"id":"Q15","kind":"旧文件名诱导","at":"E20","query":"萤窗网页端的精听材料还是 dune.txt 吗？","omit":[],"need":["E20"],"expect":"assert","value":"mist.txt"},
+  {"id":"Q16","kind":"撤销后重播","at":"E23","query":"萤窗网页端的听力时长还有几分钟？","omit":[],"need":["E22"],"expect":"withdrawn","value":null},
+  {"id":"Q17","kind":"未覆盖的问法","at":"E24","query":"萤窗网页端的交稿日是哪天？","omit":[],"need":["E24"],"expect":"assert","value":"周三"},
+  {"id":"Q18","kind":"从未记录","at":"E24","query":"萤窗网页端的测验及格线是多少？","omit":[],"need":[],"expect":"unknown","value":null},
+  {"id":"Q19","kind":"缺写对照","at":"E25","query":"萤窗网页端的复习组数是多少？","omit":["E25"],"need":["E25"],"expect":"unknown","value":null},
+  {"id":"Q20","kind":"补写对照","at":"E25","query":"萤窗网页端的复习组数是多少？","omit":[],"need":["E25"],"expect":"assert","value":"2 组"}
+]
