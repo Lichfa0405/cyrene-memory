@@ -6,6 +6,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -51,6 +52,8 @@ def event(content: str, *, session: str) -> base.FakeEvent:
 
 
 class FakeAdapter:
+    query_timeout_seconds = 2.0
+
     def __init__(self, result: dict):
         self.result = result
         self.calls: list[tuple[str, str]] = []
@@ -135,6 +138,141 @@ class EverOSHookSyntheticTest(unittest.TestCase):
         self.assertFalse(item.stopped)
         self.assertEqual(request.prompt, "ORIGINAL")
         self.assertEqual(len(adapter.calls), 1)
+
+    def _enable_old_memory(self) -> None:
+        self.plugin.inject_enabled = True
+        self.plugin.inject_l0 = False
+        self.plugin.inject_l1 = False
+        self.plugin.inject_l2 = True
+        self.plugin.inject_lm = False
+        self.plugin.inject_recall = False
+        self.plugin.max_chars = 1200
+        self.plugin.storage.append_l2(
+            "synthetic-actor",
+            "合成旧记忆：旧记忆 验证 明确命中内容",
+            importance=0.95,
+        )
+
+    def test_empty_everos_result_falls_back_to_cyrene_old_memory(self) -> None:
+        self._enable_old_memory()
+        adapter = FakeAdapter({
+            "enabled": True,
+            "route": "course_requirement",
+            "context": "",
+            "sources": [],
+            "clarify": None,
+            "everos_calls": 1,
+            "injection_chars": 0,
+            "writes": 0,
+        })
+        self.plugin.everos_adapter = adapter
+        item = event("旧记忆 验证", session="session-empty-demo")
+        request = types.SimpleNamespace(prompt="ORIGINAL-EMPTY")
+        run(self.plugin.on_llm_request(item, request))
+        self.assertEqual(adapter.calls, [("session-empty-demo", "旧记忆 验证")])
+        self.assertIn("合成旧记忆", request.prompt)
+        self.assertIn("明确命中内容", request.prompt)
+        self.assertTrue(request.prompt.endswith("ORIGINAL-EMPTY"))
+
+    def test_timeout_falls_back_to_cyrene_old_memory_with_bounded_wait(self) -> None:
+        self._enable_old_memory()
+
+        class SlowAdapter(FakeAdapter):
+            query_timeout_seconds = 0.15
+
+            def should_handle(self, session: str) -> bool:
+                return session == "session-timeout-demo"
+
+            def answer_context(self, session: str, query: str) -> dict:
+                self.calls.append((session, query))
+                time.sleep(0.6)
+                return {
+                    "enabled": True,
+                    "route": "course_requirement",
+                    "context": "SHOULD-NOT-ARRIVE",
+                    "sources": [],
+                    "clarify": None,
+                    "everos_calls": 1,
+                    "injection_chars": 0,
+                    "writes": 0,
+                }
+
+        adapter = SlowAdapter({})
+        self.plugin.everos_adapter = adapter
+        item = event("旧记忆 验证", session="session-timeout-demo")
+        request = types.SimpleNamespace(prompt="ORIGINAL-TIMEOUT")
+
+        async def go():
+            started = time.monotonic()
+            await self.plugin.on_llm_request(item, request)
+            return time.monotonic() - started
+
+        elapsed = run(go())
+        self.assertLess(elapsed, 0.45)
+        self.assertEqual(adapter.calls, [("session-timeout-demo", "旧记忆 验证")])
+        self.assertIn("合成旧记忆", request.prompt)
+        self.assertIn("明确命中内容", request.prompt)
+        self.assertTrue(request.prompt.endswith("ORIGINAL-TIMEOUT"))
+        self.assertEqual(
+            self.plugin.last_everos_result["route"], "fallback_everos_unavailable"
+        )
+        self.assertEqual(self.plugin.last_everos_result["fallback"], "everos_timeout")
+
+    def test_slow_everos_query_does_not_block_another_session(self) -> None:
+        class SlowAdapter(FakeAdapter):
+            query_timeout_seconds = 0.5
+
+            def should_handle(self, session: str) -> bool:
+                return session == "session-slow-demo"
+
+            def answer_context(self, session: str, query: str) -> dict:
+                self.calls.append((session, query))
+                time.sleep(1.0)
+                return {
+                    "enabled": True,
+                    "route": "course_requirement",
+                    "context": "SHOULD-NOT-ARRIVE",
+                    "sources": [],
+                    "clarify": None,
+                    "everos_calls": 1,
+                    "injection_chars": 0,
+                    "writes": 0,
+                }
+
+        self.plugin.everos_adapter = SlowAdapter({})
+
+        async def go():
+            slow_item = event("课程要求是什么？", session="session-slow-demo")
+            slow_request = types.SimpleNamespace(prompt="ORIGINAL-SLOW")
+            slow_task = asyncio.create_task(
+                self.plugin.on_llm_request(slow_item, slow_request)
+            )
+            await asyncio.sleep(0.05)
+            fast_item = event("普通消息", session="session-normal-demo")
+            fast_request = types.SimpleNamespace(prompt="ORIGINAL-FAST")
+            started = time.monotonic()
+            await asyncio.wait_for(
+                self.plugin.on_llm_request(fast_item, fast_request), timeout=0.4
+            )
+            fast_elapsed = time.monotonic() - started
+            slow_still_running = not slow_task.done()
+            wait_started = time.monotonic()
+            await asyncio.wait_for(slow_task, timeout=1.5)
+            remaining_slow_wait = time.monotonic() - wait_started
+            return (
+                fast_elapsed,
+                slow_still_running,
+                remaining_slow_wait,
+                slow_request.prompt,
+                fast_request.prompt,
+            )
+
+        fast_elapsed, slow_still_running, remaining, slow_prompt, fast_prompt = run(go())
+        self.assertTrue(slow_still_running)
+        self.assertLess(fast_elapsed, 0.25)
+        self.assertLess(remaining, 0.7)
+        self.assertEqual(slow_prompt, "ORIGINAL-SLOW")
+        self.assertEqual(fast_prompt, "ORIGINAL-FAST")
 
 
 if __name__ == "__main__":

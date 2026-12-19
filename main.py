@@ -1,3 +1,4 @@
+import asyncio
 import time
 import sqlite3
 import json
@@ -277,16 +278,37 @@ class CyreneMemoryPlugin(Star):
             session_id = event.get_session_id() if hasattr(event, "get_session_id") else ""
             adapter_query = (getattr(event, "message_str", "") or "").strip()
             if adapter.should_handle(session_id):
-                adapter_result = adapter.answer_context(session_id, adapter_query)
+                wait_limit = max(0.05, float(getattr(adapter, "query_timeout_seconds", 2.0) or 2.0))
+                try:
+                    adapter_result = await asyncio.wait_for(
+                        asyncio.to_thread(adapter.answer_context, session_id, adapter_query),
+                        timeout=wait_limit,
+                    )
+                except asyncio.TimeoutError:
+                    adapter_result = {
+                        "enabled": False, "route": "fallback_everos_unavailable",
+                        "context": "", "sources": [], "fallback": "everos_timeout",
+                        "everos_calls": 0, "injection_chars": 0, "writes": 0,
+                    }
+                    logger.warning(f"[Cyrene Memory] EverOS 查询超时（{wait_limit:.2f}s），回退原 Cyrene 路径")
+                except Exception as e:  # noqa: BLE001 - adapter failures must not break recall
+                    adapter_result = {
+                        "enabled": False, "route": "fallback_everos_unavailable",
+                        "context": "", "sources": [], "fallback": "everos_error",
+                        "everos_calls": 0, "injection_chars": 0, "writes": 0,
+                    }
+                    logger.warning(f"[Cyrene Memory] EverOS 查询失败（{type(e).__name__}），回退原 Cyrene 路径")
                 self.last_everos_result = adapter_result
                 if adapter_result.get("enabled"):
                     if adapter_result.get("clarify"):
                         await self._stop_with_direct_reply(event, adapter_result["clarify"])
                         return
-                    if adapter_result.get("context") and isinstance(getattr(req, "prompt", None), str):
-                        req.prompt = adapter_result["context"] + "\n\n" + req.prompt
-                    return
-                # EverOS unavailable or session disabled: keep original Cyrene path below.
+                    if adapter_result.get("context"):
+                        if isinstance(getattr(req, "prompt", None), str):
+                            req.prompt = adapter_result["context"] + "\n\n" + req.prompt
+                        return
+                    logger.info("[Cyrene Memory] EverOS 无可用内容，继续原 Cyrene 记忆链")
+                # EverOS unavailable, empty, or timeout: keep original Cyrene path below.
         if getattr(self, "remote_memory", None) is not None:
             await self._request_remote_memory(event, req)
             return

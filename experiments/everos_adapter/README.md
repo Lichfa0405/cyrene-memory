@@ -8,8 +8,8 @@
 - 稳定映射与去重：按 `kind + project + 来源 ID` 存映射，文档按内容 sha256 复用；旧 doc_id 失效时先在项目内按标题/来源名重新定位（`relocated`，零写入），找不到且允许写入才重新导入（`reuploaded`）；经历写入前按会话对账，已有记录直接 `reconciled_existing` / `reused`，空记录也不重复追加。
 - 精确会话与路由绑定：配置 `session_routes` 后按精确会话 ID 放行指定路由，覆盖前缀允许列表，默认拒绝；跨路由请求返回 `route_not_allowed`，零 EverOS 调用、零注入、零写入。
 - 默认关闭与只读保险：`AdapterConfig.enabled=False`、`writes_enabled=False`；非 `everos-test-` 前缀（或未绑定会话）默认不进入适配。
-- 停服回退：EverOS 返回连接错误或 5xx 时返回 `enabled=False`、`route=fallback_everos_unavailable`，不注入内容，由主入口继续走原 Cyrene 链路。
-- 真实入口接线：`standalone_app.py` 读取本地配置中的 `everos_adapter` 并挂到插件；`main.py` 的 `on_llm_request` 在启用时注入上下文或直出澄清，失败时继续原路径。默认配置不存在时完全不加载。
+- 停服、空结果与超时回退：EverOS 返回连接错误/5xx、返回空内容，或超过 `query_timeout_seconds`（默认 2 秒，可用 `EVEROS_ADAPTER_TIMEOUT` 覆盖）时，当前请求不注入 EverOS 结果，继续走原 Cyrene 记忆链；查询在工作线程中执行并按明确上限等待，慢查询不会阻塞同一 AstrBot 进程里的其他会话。
+- 真实入口接线：`standalone_app.py` 读取本地配置中的 `everos_adapter` 并挂到插件；`main.py` 的 `on_llm_request` 在启用时注入上下文或直出澄清，空结果/超时/失败时继续原路径。默认配置不存在时完全不加载。
 
 ## 本地合成配置示例
 
@@ -21,6 +21,7 @@
     "enabled": false,
     "writes_enabled": false,
     "base_url": "http://127.0.0.1:18975",
+    "query_timeout_seconds": 2.0,
     "allowed_prefixes": ["everos-test-"],
     "session_routes": {
       "session-course-demo": ["course_requirement"],

@@ -58,6 +58,7 @@ class AdapterConfig:
     course_aliases: dict[str, dict[str, Any]] = field(default_factory=dict)
     session_routes: dict[str, list[str] | str] = field(default_factory=dict)
     trace_path: str = ""
+    query_timeout_seconds: float = 2.0
 
     @classmethod
     def from_env(cls) -> "AdapterConfig":
@@ -81,6 +82,11 @@ class AdapterConfig:
             cfg.requirement_path = os.environ["EVEROS_ADAPTER_REQ"]
         if os.environ.get("EVEROS_ADAPTER_OLD"):
             cfg.historical_stats_path = os.environ["EVEROS_ADAPTER_OLD"]
+        if os.environ.get("EVEROS_ADAPTER_TIMEOUT"):
+            try:
+                cfg.query_timeout_seconds = float(os.environ["EVEROS_ADAPTER_TIMEOUT"])
+            except ValueError:
+                pass
         return cfg
 
 
@@ -200,9 +206,13 @@ class EverOSClient:
 class EverOSAdapter:
     def __init__(self, config: AdapterConfig | None = None, source_map: SourceMap | None = None):
         self.config = config or AdapterConfig.from_env()
-        self.client = EverOSClient(self.config.base_url)
+        self.client = EverOSClient(self.config.base_url, timeout=self.query_timeout_seconds)
         self.source_map = source_map or SourceMap(self.config.source_map_path)
         self.metrics: dict[str, int] = {"everos_calls": 0, "everos_writes": 0, "model_calls": 0}
+
+    @property
+    def query_timeout_seconds(self) -> float:
+        return max(0.05, float(self.config.query_timeout_seconds))
 
     # ---------- feature flag ----------
     def _bound_routes(self, session: str) -> tuple[str, ...] | None:

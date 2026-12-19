@@ -215,6 +215,8 @@ class LocalChat:
                 course_aliases=adapter_settings.get("course_aliases") or {},
                 session_routes=adapter_settings.get("session_routes") or {},
                 trace_path=adapter_settings.get("trace_path", ""),
+                query_timeout_seconds=float(adapter_settings.get(
+                    "query_timeout_seconds", defaults.query_timeout_seconds)),
             )
             self.everos_adapter = EverOSAdapter(cfg)
             self.plugin.everos_adapter = self.everos_adapter
