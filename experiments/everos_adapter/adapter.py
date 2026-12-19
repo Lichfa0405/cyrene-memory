@@ -100,6 +100,12 @@ def build_config_from_settings(settings: dict[str, Any] | None, *, actor: str,
     timeout = adapter_settings.get("query_timeout_seconds")
     if timeout is None:
         timeout = defaults.query_timeout_seconds
+    resolved_cyrene_db = adapter_settings.get("cyrene_db")
+    if not resolved_cyrene_db:
+        resolved_cyrene_db = cyrene_db if cyrene_db is not None else data / "cyrene_memory.db"
+    resolved_map = adapter_settings.get("source_map_path")
+    if not resolved_map:
+        resolved_map = source_map_path if source_map_path is not None else data / "everos_source_map.json"
     return AdapterConfig(
         enabled=True,
         writes_enabled=bool(adapter_settings.get("writes_enabled", False)),
@@ -107,10 +113,9 @@ def build_config_from_settings(settings: dict[str, Any] | None, *, actor: str,
         base_url=adapter_settings.get("base_url", defaults.base_url),
         app_id=adapter_settings.get("app_id", defaults.app_id),
         user_id=adapter_settings.get("user_id", actor),
-        cyrene_db=str(cyrene_db) if cyrene_db is not None else str(data / "cyrene_memory.db"),
+        cyrene_db=str(resolved_cyrene_db),
         workspace_root=adapter_settings.get("workspace_root", defaults.workspace_root),
-        source_map_path=str(source_map_path) if source_map_path is not None else str(
-            adapter_settings.get("source_map_path", data / "everos_source_map.json")),
+        source_map_path=str(resolved_map),
         requirement_path=adapter_settings.get("requirement_path", defaults.requirement_path),
         historical_stats_path=adapter_settings.get("historical_stats_path", defaults.historical_stats_path),
         task_id=int(adapter_settings.get("task_id", defaults.task_id)),

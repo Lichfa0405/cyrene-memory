@@ -126,6 +126,20 @@ def test_standalone_settings_env_timeout_and_json_precedence(tmp_path, monkeypat
     assert cfg_json.cyrene_db == str(tmp_path / "explicit.db")
     assert cfg_json.source_map_path == str(tmp_path / "explicit_map.json")
 
+    cfg_json_paths = build_config_from_settings(
+        {
+            "enabled": True,
+            "cyrene_db": str(tmp_path / "json_custom.db"),
+            "source_map_path": str(tmp_path / "json_custom_map.json"),
+        },
+        actor="synthetic-actor",
+        data_dir=tmp_path,
+        cyrene_db=tmp_path / "fallback.db",
+        source_map_path=tmp_path / "fallback_map.json",
+    )
+    assert cfg_json_paths.cyrene_db == str(tmp_path / "json_custom.db")
+    assert cfg_json_paths.source_map_path == str(tmp_path / "json_custom_map.json")
+
 
 def test_default_off_and_normal_session_zero_calls(tmp_path):
     assert AdapterConfig().enabled is False
