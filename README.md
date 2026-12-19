@@ -191,6 +191,21 @@ L2 写入前先查重，阈值 0.80：
 
 `trigger_count` 是最需要调的旋钮。太小，原料不够，反思器会凑废话；太大，信息压太久才落库。15 是当前的经验值。
 
+### 本地模式与数据库位置
+
+默认 `remote_memory.enabled = false`，插件使用本地 SQLite 记忆库，不需要额外部署程序，也不需要手动建库：
+
+- 主记忆库自动创建在 AstrBot 数据目录下的 `plugin_data/astrbot_plugin_cyrene_memory/cyrene_memory.db`，由 `StarTools.get_data_dir("astrbot_plugin_cyrene_memory")` 解析；不同部署的数据目录以各自的 AstrBot 配置为准。
+- 同目录下的 `archives/`、`tool_evidence/` 等数据也属于插件数据；迁移或备份时直接备份整个 `astrbot_plugin_cyrene_memory` 数据目录。
+- 主库路径不是配置项；普通安装不需要修改任何数据库路径。
+
+下面两个库是可选的，需要时才配置：
+
+- `livingmemory_compat.db_path`：只读兼容 LivingMemory 的数据库路径。只有已安装 LivingMemory 并希望读取其历史数据时才需要；默认值只是作者环境的示例路径，请改成自己 AstrBot 数据目录下的 `plugin_data/astrbot_plugin_livingmemory/livingmemory.db`。没有该库或不需要兼容时，把 `livingmemory_compat.enabled` 设为 `false`。
+- `core_shadow_db`：Core 影子与授权私聊 Core 回忆试点使用的 Core 库路径。两个功能默认都关闭（`core_shadow_enable`、`core_recall_pilot_enable` 均为 `false`），只有启用时才需要填写；请指向隔离副本或已验证只读的 Core 库，不要直接指向正式库。旧配置里的 `commitment_db`、`commitment_subject_map` 仍可读取，新配置建议使用 `core_shadow_db`、`core_shadow_subject_map`。
+
+如果开启 `remote_memory.enabled = true`，插件不再打开本地库，记忆读写与面板全部转给独立程序（默认 `http://127.0.0.1:8765`）。独立程序用自己的 `--data-dir` 指定数据目录，默认 `.cyrene-local`，其中包含 `cyrene_memory.db`，按需放置 `core.db`、`livingmemory.db` 与 `archives/`；启动、导入旧数据副本和桥接配置见 [STANDALONE.md](STANDALONE.md) 的「启动」「用旧数据副本复核」「让 AstrBot 使用同一套记忆」三节。普通本地模式用户不需要部署独立程序。
+
 ---
 
 ## 已知问题
