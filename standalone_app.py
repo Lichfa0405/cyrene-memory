@@ -187,6 +187,37 @@ class LocalChat:
         )
         if self.plugin.commitments is None:
             raise RuntimeError("承诺模块启动失败，请检查 Core 安装和本地数据目录。")
+        self.everos_adapter = None
+        adapter_settings = settings.get("everos_adapter") or {}
+        if adapter_settings.get("enabled", False):
+            import sys as _sys
+            from pathlib import Path as _Path
+            _exp = _Path(__file__).resolve().parent / "experiments" / "everos_adapter"
+            if str(_exp) not in _sys.path:
+                _sys.path.insert(0, str(_exp))
+            from adapter import AdapterConfig, EverOSAdapter
+            defaults = AdapterConfig()
+            cfg = AdapterConfig(
+                enabled=True,
+                writes_enabled=bool(adapter_settings.get("writes_enabled", False)),
+                allowed_prefixes=tuple(adapter_settings.get("allowed_prefixes") or defaults.allowed_prefixes),
+                base_url=adapter_settings.get("base_url", defaults.base_url),
+                app_id=adapter_settings.get("app_id", defaults.app_id),
+                user_id=adapter_settings.get("user_id", self.actor),
+                cyrene_db=adapter_settings.get("cyrene_db", str(_local_file(data_dir, "cyrene_memory.db"))),
+                workspace_root=adapter_settings.get("workspace_root", defaults.workspace_root),
+                source_map_path=adapter_settings.get("source_map_path", str(data_dir / "everos_source_map.json")),
+                requirement_path=adapter_settings.get("requirement_path", defaults.requirement_path),
+                historical_stats_path=adapter_settings.get("historical_stats_path", defaults.historical_stats_path),
+                task_id=int(adapter_settings.get("task_id", defaults.task_id)),
+                project_scopes=adapter_settings.get("project_scopes") or defaults.project_scopes,
+                experience_project=adapter_settings.get("experience_project", defaults.experience_project),
+                course_aliases=adapter_settings.get("course_aliases") or {},
+                session_routes=adapter_settings.get("session_routes") or {},
+                trace_path=adapter_settings.get("trace_path", ""),
+            )
+            self.everos_adapter = EverOSAdapter(cfg)
+            self.plugin.everos_adapter = self.everos_adapter
         if self.bridge_platform and config.get("core_recall_pilot_enable", False):
             # The existing direct-reply pilot is intentionally limited to one entry.
             if self.plugin.private_pilot is not None:

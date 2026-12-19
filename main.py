@@ -271,6 +271,22 @@ class CyreneMemoryPlugin(Star):
     # ---------- 记忆注入钩子 ----------
     @filter.on_llm_request()
     async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest):
+        # Optional read-only EverOS adapter; default off and only allowlisted test sessions.
+        adapter = getattr(self, "everos_adapter", None)
+        if adapter is not None:
+            session_id = event.get_session_id() if hasattr(event, "get_session_id") else ""
+            adapter_query = (getattr(event, "message_str", "") or "").strip()
+            if adapter.should_handle(session_id):
+                adapter_result = adapter.answer_context(session_id, adapter_query)
+                self.last_everos_result = adapter_result
+                if adapter_result.get("enabled"):
+                    if adapter_result.get("clarify"):
+                        await self._stop_with_direct_reply(event, adapter_result["clarify"])
+                        return
+                    if adapter_result.get("context") and isinstance(getattr(req, "prompt", None), str):
+                        req.prompt = adapter_result["context"] + "\n\n" + req.prompt
+                    return
+                # EverOS unavailable or session disabled: keep original Cyrene path below.
         if getattr(self, "remote_memory", None) is not None:
             await self._request_remote_memory(event, req)
             return
