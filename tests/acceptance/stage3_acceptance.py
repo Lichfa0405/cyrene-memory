@@ -47,7 +47,7 @@ EXPECTED_WHEEL_SHA256 = (
     "29076c0a635aac0d158bfa48ec147fc666cfc1cd02dc9135c1fad3e19dd38253"
 )
 CORE_SOURCE_SHA = "f364705be54a2b18bb56f663f73bbefc2baf7648"
-ISSUE_URL = "https://github.com/Lichfa0405/astrbot_plugin_cyrene_memory/issues/1"
+ISSUE_URL = "https://github.com/Lichfa0405/cyrene-memory/issues/1"
 
 
 # ---------------------------------------------------------------------------

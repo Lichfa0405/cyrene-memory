@@ -1,5 +1,5 @@
 name: astrbot_plugin_cyrene_memory
 author: Lichfa0405
-version: v2.1.3
+version: v2.3.9
 description: 基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory
 repo: https://github.com/Lichfa0405/cyrene-memory

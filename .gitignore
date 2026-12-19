@@ -13,3 +13,8 @@ venv/
 main.py.bak*
 storage.py.bak*
 *.zip
+
+# Standalone data and local configuration
+.cyrene-local/
+cyrene.local.json
+cyrene.trial.json

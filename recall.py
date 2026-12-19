@@ -18,9 +18,105 @@ import math
 import re
 import sqlite3
 import struct
+import unicodedata
 
 RRF_K = 60
 VEC_MIN_SIM = 0.5      # 原文向量最低相似度（低于此不入池）
+
+_TASK_TERMS = re.compile(r"[a-z0-9]+[+#]*|[\u3400-\u9fff]+")
+_GENERIC_TASK_BIGRAMS = {"项目", "任务", "复习", "计划", "进度", "专题", "整理"}
+_HANDOFF_FILE = re.compile(
+    r"[\w@+\-./]+\.(?:md|pdf|txt|docx?|xlsx?|py|cpp|c|h|zip|json|ya?ml|toml)(?![a-z0-9_.-])"
+)
+_CURRENT_PROGRESS = re.compile(r"下一步|进度|做到|先做|接下来|卡点|哪天|几号|何时|什么时候")
+_HISTORY_REQUEST = re.compile(r"原先|原来|旧安排|旧计划|旧进度|之前|此前|上次|曾经|历史|变更记录")
+
+
+def _task_terms(text):
+    return _TASK_TERMS.findall(unicodedata.normalize("NFKC", text).lower())
+
+
+def _task_bigrams(terms):
+    return {
+        term[idx:idx + 2]
+        for term in terms if not term.isascii()
+        for idx in range(len(term) - 1)
+    }
+
+
+def is_current_progress_query(query):
+    return bool(_CURRENT_PROGRESS.search(query) and not _HISTORY_REQUEST.search(query))
+
+
+def _task_reference_match(summary, query, query_files):
+    """Rank an explicitly mentioned file or the stem in a request for its location."""
+    best = 0
+    summary = unicodedata.normalize("NFKC", summary).lower()
+    for ref in _HANDOFF_FILE.findall(summary):
+        basename = ref.rsplit("/", 1)[-1]
+        if query_files:
+            for requested in query_files:
+                if "/" in requested:
+                    # 完整路径相等 > 目录后缀匹配。
+                    # 库里同时存在「…/作业/CPP备考/复习日志.md」与「…/archive/CPP备考/复习日志.md」时，
+                    # 问句给出的是前者全文，就必须只认前者，不能被归档那份按后缀抢走。
+                    # 两者都只靠后缀命中时，分数相同，一并列为候选由用户挑。
+                    if requested == ref:
+                        best = max(best, 1000 + len(ref))
+                    elif ref.endswith("/" + requested):
+                        best = max(best, len(requested))
+                elif re.search(r"(?<![a-z0-9_.-])" + re.escape(basename) + "$", requested):
+                    best = max(best, len(basename))
+        else:
+            stem = basename.rsplit(".", 1)[0]
+            if len(stem) >= 3 and re.search(re.escape(stem) + r"(?![a-z0-9_.-])", query):
+                best = max(best, len(stem))
+    return best
+
+
+def recall_tasks(storage, user_id, query, limit=3):
+    """Find the latest handoff by project title or an explicitly requested file."""
+    query = unicodedata.normalize("NFKC", query or "").lower()
+    query_files = _HANDOFF_FILE.findall(query)
+    lookup_file = query_files or any(cue in query for cue in ("在哪", "放哪", "路径"))
+    query_terms = _task_terms(_HANDOFF_FILE.sub(" ", query))
+    query_key = "".join(query_terms)
+    query_latin = {term for term in query_terms if term.isascii()}
+    query_words = {term for term in query_latin if not term.isdigit()}
+    query_bigrams = _task_bigrams(query_terms)
+    exact, partial, reference_matches = [], [], []
+    seen = set()
+    for task in storage.get_all_tasks(user_id):
+        title = task["title"]
+        if title in seen:
+            continue
+        seen.add(title)
+        terms = _task_terms(title)
+        title_key = "".join(terms)
+        title_latin = {term for term in terms if term.isascii()}
+        title_words = {term for term in title_latin if not term.isdigit()}
+        # Keep explicit language anchors strict, but allow title-free file lookups.
+        if lookup_file and (not query_words or query_words == title_words):
+            reference_score = _task_reference_match(task["summary"] or "", query, query_files)
+            if reference_score:
+                reference_matches.append((reference_score, task))
+        if not terms or not title_latin.issubset(query_latin):
+            continue
+        if len(title_key) >= 2 and title_key in query_key:
+            exact.append(task)
+            continue
+        if query_words and title_words != query_words:
+            continue
+        overlap = _task_bigrams(terms) & query_bigrams
+        if (title_words and overlap) or len(overlap - _GENERIC_TASK_BIGRAMS) >= 2:
+            partial.append((len(overlap), task))
+    if exact:
+        return exact[:limit]
+    if reference_matches:
+        best = max(score for score, _ in reference_matches)
+        return [task for score, task in reference_matches if score == best][:limit]
+    partial.sort(key=lambda match: match[0], reverse=True)
+    return [task for _, task in partial[:limit]]
 
 
 def _like(text: str) -> str:

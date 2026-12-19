@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyrene Memory</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui; }
+    body { max-width: 48rem; margin: 0 auto; padding: 1rem; }
+    header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: baseline; }
+    h1 { font-size: 1.25rem; margin-right: auto; }
+    #messages { min-height: 13rem; max-height: 55vh; overflow: auto; }
+    article { padding: .75rem 1rem; margin: .5rem 0; border: 1px solid GrayText; border-radius: .5rem; }
+    p { white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 0; }
+    form { display: grid; gap: .5rem; margin-top: 1rem; }
+    textarea, button { font: inherit; padding: .5rem; }
+    button { justify-self: end; }
+    #status { min-height: 1.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Cyrene Memory</h1>
+    <a id="new-window" target="_blank" rel="noopener">新窗口</a>
+    <a href="/dashboard">记忆管理</a>
+  </header>
+  <main>
+    <section id="messages" role="log" aria-label="对话"></section>
+    <form id="chat">
+      <label for="message">消息</label>
+      <textarea id="message" rows="3" maxlength="8192" placeholder="输入消息，或用 /help 查看命令"></textarea>
+      <button id="send">发送</button>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <script>
+    window.addEventListener('hashchange', () => {
+      if (location.hash) location.reload();
+    });
+    const fragment = location.hash.slice(1);
+    if (fragment) {
+      sessionStorage.setItem('cyrene-token', fragment);
+      history.replaceState(null, '', location.pathname);
+    }
+    const token = sessionStorage.getItem('cyrene-token');
+    const newWindow = document.getElementById('new-window');
+    if (token) newWindow.href = '/#' + token;
+    let session = sessionStorage.getItem('cyrene-session');
+    if (!session) {
+      session = crypto.randomUUID().replaceAll('-', '');
+      sessionStorage.setItem('cyrene-session', session);
+    }
+
+    const messages = document.getElementById('messages');
+    const input = document.getElementById('message');
+    const send = document.getElementById('send');
+    const status = document.getElementById('status');
+    const form = document.getElementById('chat');
+
+    function line(role, text) {
+      const article = document.createElement('article');
+      const name = document.createElement('strong');
+      const body = document.createElement('p');
+      name.textContent = role === 'user' ? '你' : 'Cyrene';
+      body.textContent = text;
+      article.append(name, body);
+      messages.append(article);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: body ? 'POST' : 'GET',
+        headers: {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'},
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    }
+
+    send.disabled = true;
+    if (!token) {
+      status.textContent = '请打开终端显示的本次启动链接。';
+    } else {
+      api('/api/history?session=' + session)
+        .then(result => result.history.forEach(row => line(row.role, row.content)))
+        .catch(error => { status.textContent = error.message; })
+        .finally(() => { send.disabled = false; });
+    }
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || send.disabled) return;
+      send.disabled = true;
+      status.textContent = '正在处理…';
+      input.value = '';
+      line('user', text);
+      try {
+        const result = await api('/api/chat', {session, text});
+        line('assistant', result.reply);
+        status.textContent = '';
+      } catch (error) {
+        status.textContent = error.message;
+        input.value = text;
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    });
+  </script>
+</body>
+</html>

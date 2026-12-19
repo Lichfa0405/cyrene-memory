@@ -2,7 +2,12 @@ import json
 import asyncio
 import urllib.request
 import struct
-from astrbot.api import logger
+try:
+    from astrbot.api import logger
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot":
+        raise
+    from .standalone_host import logger
 
 # 全局信号量，强制 Ollama 请求单线程排队，保护 i3 CPU
 _ollama_lock = asyncio.Semaphore(1)

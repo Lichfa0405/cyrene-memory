@@ -15,11 +15,6 @@ from __future__ import annotations
 import sqlite3
 import time
 
-try:
-    from quart import request
-except ImportError:
-    from fastapi import request
-
 PLUGIN_NAME = "astrbot_plugin_cyrene_memory"
 PAGE_API_PREFIX = f"/{PLUGIN_NAME}/page"
 OWNER_DEFAULT = "100000000"
@@ -32,9 +27,18 @@ def _deny(msg: str = "无权访问该记录") -> dict:
     return {"ok": False, "denied": True, "msg": msg}
 
 
+def _astrbot_request():
+    try:
+        from quart import request
+    except ImportError:
+        from fastapi import request
+    return request
+
+
 class CyrenePageApi:
-    def __init__(self, plugin) -> None:
+    def __init__(self, plugin, request_source=None) -> None:
         self.plugin = plugin
+        self._request_source = request_source or _astrbot_request
 
     # ---------------- 路由 ----------------
     def register_routes(self) -> None:
@@ -94,6 +98,7 @@ class CyrenePageApi:
     async def _extract_data(self):
         """兼容 POST JSON 与查询串，绝不落空。"""
         try:
+            request = self._request_source()
             if request.method == "POST":
                 for getter in ("get_json", "json"):
                     try:

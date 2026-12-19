@@ -1,4 +1,48 @@
 {
+  "remote_memory": {
+    "type": "object",
+    "description": "把记忆读写交给独立程序",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "default": false,
+        "description": "启用后插件不使用本地记忆库"
+      },
+      "endpoint": {
+        "type": "string",
+        "default": "http://127.0.0.1:8765",
+        "description": "同一主机上的独立程序地址"
+      },
+      "platform_id": {
+        "type": "string",
+        "default": "",
+        "description": "AstrBot 的 QQ 平台实例 ID"
+      },
+      "sender_id": {
+        "type": "string",
+        "default": "",
+        "description": "授权的 QQ 私聊发送者 ID"
+      },
+      "sender_ids": {
+        "type": "list",
+        "default": [],
+        "description": "允许的发送者 ID 列表（例如 123456789 与 ChatUI 的 astrbot），留空则只认 sender_id",
+        "items": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "platform_ids": {
+        "type": "list",
+        "default": [],
+        "description": "允许的平台实例 ID 列表（QQ 与 ChatUI），留空则只认 platform_id",
+        "items": {
+          "type": "string",
+          "default": ""
+        }
+      }
+    }
+  },
   "livingmemory_compat": {
     "type": "object",
     "description": "LivingMemory 只读兼容层",
@@ -132,14 +176,37 @@
       }
     }
   },
-  "commitment_db": {
-    "type": "string",
-    "default": "",
-    "description": "承诺库路径（Core cyrene_mind 的 sqlite 文件）；留空则承诺入口关闭"
+  "core_recall_pilot_enable": {
+    "type": "bool",
+    "description": "授权私聊的 Core 回忆回复接线（Stage 3 pilot）",
+    "default": false,
+    "hint": "默认关闭。开启后仅当 core_shadow_subject_map 中恰好只有一条授权私聊入口时，才用固定 wheel 的 Core 召回替换本轮记忆块（库路径沿用 core_shadow_db）；群聊、未知身份、缺映射、多入口或构件/策略不可用一律走原有回复链路。"
   },
-  "commitment_subject_map": {
+  "core_shadow_enable": {
+    "type": "bool",
+    "description": "Core 影子召回（只记日志，不改变返回）",
+    "default": false,
+    "hint": "默认关闭。开启后插件仍走老路径，另外向 Cyrene Core 问一次做对照。"
+  },
+  "core_shadow_db": {
+    "type": "string",
+    "description": "Core 库路径（只用于隔离验收时指向临时库）",
+    "default": "/root/astrbot-data/data/cyrene_mind/core.db"
+  },
+  "core_shadow_limit": {
+    "type": "int",
+    "description": "影子每次召回条数",
+    "default": 10
+  },
+  "core_shadow_subject_map": {
     "type": "text",
+    "description": "授权私聊映射 JSON：{连接实例命名空间: {发送者ID: 主体ID}}；留空则跳过全部影子事件",
+    "default": ""
+  },
+  "owner_user_id": {
+    "type": "string",
+    "description": "记忆数据主体（QQ 号）",
     "default": "",
-    "description": "身份授权映射，JSON 形如 {\"<platform_id>\": {\"<sender_id>\": \"<subject_id>\"}}；留空则三个承诺命令都不响应"
+    "hint": "填 QQ 号"
   }
 }

@@ -2,10 +2,6 @@
 
 > 给 AstrBot 用的长期记忆插件。目标不是「把对话存下来」，而是让记忆像人的记忆：
 > 相关时自然浮现，久不用渐沉下去，但不会被删除。
-> **公开版说明**
-> 本仓库是原始私有仓库的公开镜像，历史已重置为单个初始提交。
-> 早期提交中含个人身份信息（学号、姓名、住址等），故不随公开版保留；
-> 代码内容与私有仓库 `astrbot_plugin_cyrene_memory` 的 main 分支一致，功能不受影响。
 
 ---
 
@@ -216,6 +212,86 @@ prompt 里的口语检查和正反例都写了，模型只遵守了一部分。
 长文本调出来的 0.80，用在短句上按不响。实测：「考虑调整作息」和「给自己设了 22:30 闹钟」相似度只有 0.621，语义明明一样，机器认不出来。
 
 长句去重是有效的（实测撞到过 0.925 并成功合并），短句这块还没解。
+
+---
+
+## Core 影子旁路（可选）
+
+默认关闭。开启后插件仍走原有召回与回复，只在旁边调用已安装的 `cyrene_mind` 做一次对照，写入脱敏 diff 统计。
+
+配置项：
+
+- `core_shadow_enable`：默认 `false`，长期保持关闭，按需短时开启。
+- `core_shadow_db`：指向隔离副本或已验证只读的 Core 库；不要直接把正式库当只读挂载。
+- `core_shadow_limit`：每次向 Core 请求的条数，默认 10。
+- `core_shadow_subject_map`：显式授权映射 JSON，`{连接实例命名空间: {发送者ID: 主体ID}}`。留空即全部跳过。
+
+授权边界：
+
+- 只给**已有转接**写明确映射。例如 webchat 入口转接到 NapCat 指定 QQ 私聊时，如果业务上确认两边共享同一个人的记忆，才为该入口/投递命名空间与发送者建一条映射。
+- `host_namespace` 是事件入口的连接实例命名空间，`session_id` 是本次投递会话；两者只用于溯源，不参与自动合并。
+- 不要因为号码相同就自动合并其他直接 QQ 或网页账号；它们必须各自通过可信身份验证后再单独映射。
+
+换包与兼容性：
+
+- 替换 `cyrene_mind` 版本后，请重启 AstrBot 让宿主进程重新导入；插件不会清理全局 `sys.modules`。
+- 插件在构造 Runtime 前校验安装来源、版本、wheel 摘要与适配器 API；发现旧模块残留、非验收构件或 API 不兼容时关闭临时资源并跳过 Shadow，旧插件继续正常回复。
+
+## Core 回忆回复接线（Stage 3 pilot，默认关闭）
+
+`core_recall_pilot_enable` 默认 `false`。开启后会尝试用 Core 策略替换**唯一一条**
+已明确授权的私聊入口的本轮记忆块；其余事件仍走原有回复链路：
+
+- 群聊、未知身份、缺映射、命名空间缺失 —— 跳过；
+- `core_shadow_subject_map` 里不止一条授权入口 —— 跳过（只允许一条）；
+- Core 构件、策略源缺失，策略结构不合法、证据为空或调用异常 —— 记账并回退。
+
+策略对象由插件内的真实 provider 调用固定 wheel 的
+`cyrene_mind.policy.decide_answer(question, hits, reference_time)` 生成，再把四种
+结果映射为插件策略契约；插件只消费这些字段：`decision`（`answer` / `partial` /
+`clarify` / `blank`）、`evidence[]`（`evidence_id` / `text` / `source_ref`）、
+`missing[]`（`slot` / `options`）、`render`（`clarify` / `blank`）。
+
+- `answer` / `partial`：只使用 `decide_answer` 返回的 `evidence_ids` 对应证据渲染
+  回复，并保留 `[source_ref]` 可回查引用；`partial` 额外带上 `must_state` 缺项。
+  未选中的召回候选不会进入回复。
+- `clarify` / `blank`：在 `on_llm_request` 内直接发出策略文案并 `stop_event()`，
+  从源头跳过模型调用；仅当宿主不支持直发时才回退到 `on_llm_response` 覆盖。
+- 澄清候选按授权主体 + 命名空间 + 会话隔离保存 120 秒，且仅在直发成功后登记；
+  用户回复「第二场」或「第二场，11月5日」时按本轮展示顺序解析，并受控改写成
+  「日期 + 原问句」再交给 Core。序号与日期冲突、越界、过期、换主体/会话或切换
+  话题都不会误用旧候选；「那场」在插件侧清洗，避免 Core 对象匹配被额外二元组
+  拖偏。普通数量（如「我明天有两个会」）不会当作场次选择；同日多场按证据 ID
+  绑定，只引用所选场次，取不到所选记录则澄清。澄清文案由插件按保存顺序渲染
+  编号和可区分时间，例如「第 1 场：11 月 5 日 09:00；第 2 场：11 月 5 日 16:00」。
+  候选过期或没有上下文时，孤立回复「第二场」会提示重述日期或活动名，而不是猜测旧记录。
+- 策略实现见 `answer_policy.py`：证据按 ID 去重限流，`partial` 无缺项降级为
+  `answer`，`clarify` 缺文案时留白。
+- 真实 Core 的召回库沿用 `core_shadow_db`；provider 首次请求才懒加载并校验
+  安装来源、版本、wheel 摘要与 `service.recall` / `decide_answer` API，失败即回退。
+- 策略源失败写入 `pilot.failures` 的固定原因码（如 `core_artifact_mismatch`、
+  `core_api_incompatible`、`FileNotFoundError`），重试保持同一键。
+
+真实构件隔离验收（临时 venv + 固定 wheel，合成查询/临时库；当前固定 wheel
+SHA256 `29076c0a635aac0d158bfa48ec147fc666cfc1cd02dc9135c1fad3e19dd38253`，
+对应 Core main f364705（#40→#39→#37）：
+
+```bash
+# 构件取自 Lichfa0405/Cyrene-Mind main f364705（#40→#39→#37）；摘要不符时脚本会直接失败
+sha256sum /path/to/cyrene_mind-0.1.0-py3-none-any.whl
+python tests/acceptance/stage3_private_recall_core.py \
+  --wheel /path/to/cyrene_mind-0.1.0-py3-none-any.whl \
+  --json tests/acceptance/stage3_private_recall_core_result.json
+```
+
+历史结果：旧构件
+`853110496258a4955f6e71b274da26bcf53777c42471089f74f61a83d3d42959` 的同一
+脚本曾 11/11 通过，已按原样存档在
+`tests/acceptance/history/stage3_private_recall_core_result_85311049.json`；
+它只作历史记录，不再作为当前验收门禁。
+
+回退：把 `core_recall_pilot_enable` 改回 `false` 即恢复原链路；代码层可用
+`git revert` 回退本次提交。
 
 ---
 

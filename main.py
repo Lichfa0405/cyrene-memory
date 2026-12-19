@@ -1,19 +1,42 @@
 import time
 import sqlite3
 import json
+import math
 import os
+from weakref import WeakKeyDictionary
 
-from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.provider import ProviderRequest, LLMResponse
-from astrbot.api.star import Context, Star, register
+try:
+    from astrbot.api import logger
+    from astrbot.api.event import AstrMessageEvent, filter
+    from astrbot.api.provider import LLMResponse, ProviderRequest
+    from astrbot.api.star import Context, Star, register
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot":
+        raise
+    from .standalone_host import (
+        AstrMessageEvent,
+        Context,
+        LLMResponse,
+        ProviderRequest,
+        Star,
+        filter,
+        logger,
+        register,
+    )
 
+try:
+    from . import core_shadow, private_recall
+except ImportError:  # 单文件加载时退化为顶层导入
+    import core_shadow
+    import private_recall
 from .data_reader import LivingMemoryReader
-from .storage import CyreneStorage
+from .storage import CyreneStorage, has_sections
 from .embedding_engine import EmbeddingEngine, vector_to_blob, blob_to_vector, cosine_similarity
 from .recall import recall as recall_evidence
+from .recall import is_current_progress_query, recall_tasks
 from .page_api import CyrenePageApi
-
+from .remote_page import RemotePageApi
+from .remote_memory import MemoryBridgeError, RemoteMemory, via_memory_service
 from .commitment_entry import (
     CommitmentEntry,
     CommitmentEntryError,
@@ -22,14 +45,51 @@ from .commitment_entry import (
 )
 
 
-@register("astrbot_plugin_cyrene_memory", "Lichfa0405", "基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory", "v2.1.2", "https://github.com/Lichfa0405/astrbot_plugin_cyrene_memory")
+@register("astrbot_plugin_cyrene_memory", "Lichfa0405", "基于 Cyrene Agent 理念的分层记忆插件，只读兼容 LivingMemory", "v2.3.9", "https://github.com/Lichfa0405/cyrene-memory")
 class CyreneMemoryPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
         self.config = config
+        remote_config = config.get("remote_memory", {})
+        self.remote_memory = None
+        if remote_config.get("enabled", False):
+            self.remote_memory = RemoteMemory(remote_config)
+            self._pilot_direct = WeakKeyDictionary()
+            # remote 模式下不打开本地库：记忆读写与面板都经桥接交给独立程序，
+            # 保证只有一处写入口径（因此不设置 self.storage）。
+            self._setup_page_api(remote=True)
+            return
         self.reader = LivingMemoryReader(config)
-        self.storage = CyreneStorage()
+        self.storage = self._open_storage()
         self.embedder = EmbeddingEngine(config)
+
+        # 影子召回：只为对照记账，默认关；Core 缺席也不影响插件启动
+        try:
+            self.core_shadow = core_shadow.build_from_config(config, log=logger)
+            if self.core_shadow.enabled:
+                logger.info('[Cyrene Memory] Core 影子已启用（只记日志，不改变返回）')
+        except Exception as e:
+            self.core_shadow = None
+            logger.warning(f'[Cyrene Memory] Core 影子初始化失败: {e}')
+
+        # 授权私聊的 Core 回忆回复接线：默认关，只有唯一一条授权私聊入口生效
+        try:
+            self.private_pilot = private_recall.build_from_config(config, log=logger)
+            if self.private_pilot.enabled:
+                logger.info('[Cyrene Memory] Core 回忆回复接线已启用（仅授权私聊）')
+        except Exception as e:
+            self.private_pilot = None
+            logger.warning(f'[Cyrene Memory] Core 回忆接线初始化失败: {e}')
+        self._pilot_direct: WeakKeyDictionary[AstrMessageEvent, str] = WeakKeyDictionary()
+
+        # 承诺录入入口：复用 core_shadow 的授权映射与库路径，缺配置则不启用
+        try:
+            self.commitments = self._build_commitment_entry(config)
+            if self.commitments is not None:
+                logger.info('[Cyrene Memory] 承诺录入入口已启用')
+        except Exception as e:
+            self.commitments = None
+            logger.warning(f'[Cyrene Memory] 承诺入口初始化失败: {e}')
 
         # 后台任务登记（重载时统一取消，不留孤儿）与查询向量缓存（同一轮不重复请求）
         self._bg_tasks = set()
@@ -37,9 +97,6 @@ class CyreneMemoryPlugin(Star):
         self._qvec_ttl = 300.0
         self._qvec_max = 64
         self._embed_cooldown_until = 0.0
-
-        # 承诺录入入口：未配授权映射则保持关闭，三个命令一律不响应
-        self.commitments = self._build_commitment_entry(config)
 
         inj = config.get("memory_injection", {})
         self.inject_enabled = inj.get("enabled", True)
@@ -51,69 +108,45 @@ class CyreneMemoryPlugin(Star):
         self.inject_recall = inj.get("inject_recall", True)
         logger.info(f"[Cyrene Memory] 注入: enabled={self.inject_enabled} max_chars={self.max_chars}")
 
+        self._setup_page_api()
+
+    def _setup_page_api(self, remote: bool = False):
         self.page_api = None
         if hasattr(self.context, "register_web_api"):
             try:
-                self.page_api = CyrenePageApi(self)
+                if remote:
+                    self.page_api = RemotePageApi(self)
+                else:
+                    self.page_api = CyrenePageApi(self, getattr(self.context, "page_request", None))
                 self.page_api.register_routes()
                 logger.info("[Cyrene Memory] 官方页面 API 已注册")
             except Exception as e:
                 logger.warning(f"[Cyrene Memory] 页面 API 注册失败: {e}")
 
+    def _open_storage(self):
+        return CyreneStorage()
+
     # ---------- 承诺入口 ----------
     def _build_commitment_entry(self, config: dict):
         """按授权映射与 Core 库路径构造承诺入口；缺映射则返回 None。"""
 
-        raw_map = config.get("commitment_subject_map")
-        if raw_map is None:
-            raw_map = config.get("core_shadow_subject_map")
-        if isinstance(raw_map, str):
-            try:
-                raw_map = json.loads(raw_map) if raw_map.strip() else None
-            except Exception:
-                raw_map = None
-        subject_map: dict[str, dict[str, str]] = {}
-        if isinstance(raw_map, dict):
-            for namespace, actors in raw_map.items():
-                if not isinstance(actors, dict):
-                    continue
-                inner = {
-                    str(actor): str(subject)
-                    for actor, subject in actors.items()
-                    if str(actor).strip() and str(subject).strip()
-                }
-                if inner:
-                    subject_map[str(namespace)] = inner
+        from .core_shadow import _DEFAULT_DB, _parse_subject_map
+
+        raw_map = config.get("core_shadow_subject_map")
+        if not raw_map:
+            raw_map = config.get("commitment_subject_map")
+        subject_map = _parse_subject_map(raw_map)
         if not subject_map:
             return None
         db_path = str(
-            config.get("commitment_db") or config.get("core_shadow_db") or ""
-        ).strip()
-        if not db_path:
-            logger.warning("[Cyrene Memory] 承诺入口缺少 commitment_db，保持关闭")
-            return None
-        try:
-            entry = CommitmentEntry(db_path, subject_map, logger=logger)
-        except CommitmentEntryError as e:
-            logger.warning(f"[Cyrene Memory] 承诺入口初始化失败: {e}")
-            return None
-        logger.info("[Cyrene Memory] 承诺入口已启用（仅授权私聊）")
-        return entry
-
-    @staticmethod
-    def _normalize_actor(value):
-        """把宿主 sender id 规范成字符串；布尔值不算 actor。"""
-
-        if isinstance(value, bool):
-            return ""
-        if isinstance(value, int):
-            return str(value)
-        if isinstance(value, str):
-            return value.strip()
-        return ""
+            config.get("core_shadow_db")
+            or config.get("commitment_db")
+            or _DEFAULT_DB
+        )
+        return CommitmentEntry(db_path, subject_map, logger=logger)
 
     def _commit_identity(self, event):
-        """从可信事件字段取身份；群聊与非授权身份一律返回 None。"""
+        """从可信事件字段取身份：返回 (subject, actor, session_id, namespace)。"""
 
         if event is None or self.commitments is None:
             return None
@@ -135,12 +168,14 @@ class CyreneMemoryPlugin(Star):
             return None
         return subject, actor, session_id, namespace
 
-    def _commit_denied_reply(self):
-        """群聊里不吐露任何承诺信息；未授权身份也不解释原因。"""
+    @staticmethod
+    def _commit_denied_reply():
+        """群聊不吐露承诺信息；未授权身份也不解释原因。"""
 
         return "这里不方便谈这类事，私聊找我吧。"
 
     @filter.command("cyrene_commit")
+    @via_memory_service()
     async def cyrene_commit(self, event: AstrMessageEvent):
         """登记一句承诺原话，返回待确认候选（确认前查不到任何承诺）。"""
 
@@ -177,6 +212,7 @@ class CyreneMemoryPlugin(Star):
         )
 
     @filter.command("cyrene_confirm")
+    @via_memory_service()
     async def cyrene_confirm(self, event: AstrMessageEvent):
         """由候选所属身份显式确认，确认后才写入承诺。"""
 
@@ -203,6 +239,7 @@ class CyreneMemoryPlugin(Star):
         yield event.plain_result(f"已确认承诺 {result['commitment_id']}{suffix}\n{result['text']}")
 
     @filter.command("cyrene_commitments")
+    @via_memory_service()
     async def cyrene_commitments(self, event: AstrMessageEvent):
         """按当前身份找回已确认的承诺，并列出出处。"""
 
@@ -232,16 +269,53 @@ class CyreneMemoryPlugin(Star):
     # ---------- 记忆注入钩子 ----------
     @filter.on_llm_request()
     async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest):
-        if not self.inject_enabled:
+        if getattr(self, "remote_memory", None) is not None:
+            await self._request_remote_memory(event, req)
             return
         if not self._is_private_chat(event):
             return
+        query = (getattr(event, "message_str", "") or "").strip()
+
+        # 授权私聊策略优先：命中就替换本轮记忆块，未命中/失败才走老链路。
+        pilot_result = await self._private_recall_plan(event, query)
+        if pilot_result is not None:
+            message, plan = pilot_result
+            if plan.decision in (private_recall.CLARIFY, private_recall.BLANK):
+                if await self._stop_with_direct_reply(event, plan.text):
+                    if plan.decision == private_recall.CLARIFY:
+                        pilot = getattr(self, "private_pilot", None)
+                        try:
+                            if pilot is not None:
+                                pilot.remember_clarification(message, plan)
+                        except Exception as e:  # noqa: BLE001 - 登记失败不影响已直出
+                            logger.warning(
+                                "[Cyrene Memory] Core 澄清候选登记失败: %s",
+                                type(e).__name__,
+                            )
+                    logger.info(
+                        "[Cyrene Memory] Core 回忆接线直出并停止模型调用 decision=%s",
+                        plan.decision,
+                    )
+                    return
+            try:
+                req.prompt = self._pilot_direct_prompt(plan.text, req.prompt)
+                self._pilot_direct[event] = plan.text
+                logger.info(
+                    "[Cyrene Memory] Core 回忆接线直出 %s evidence=%d citations=%d",
+                    plan.decision, len(plan.evidence_ids), len(plan.citations),
+                )
+            except Exception as e:
+                logger.warning("[Cyrene Memory] Core 回忆接线应用失败，回退: %s", type(e).__name__)
+            else:
+                return
+
+        if not self.inject_enabled:
+            return
+
         user_id = event.get_sender_id()
         if not user_id:
             return
-
-        query = (event.message_str or "").strip()
-        block = await self._build_memory_block(user_id, query)
+        block = await self._build_memory_block(user_id, query, event=event)
         if not block:
             return
 
@@ -254,6 +328,74 @@ class CyreneMemoryPlugin(Star):
                 logger.warning("[Cyrene Memory] req.prompt 不可用，跳过注入")
         except Exception as e:
             logger.warning(f"[Cyrene Memory] 注入失败: {e}")
+
+    async def _request_remote_memory(self, event, req):
+        identity = self.remote_memory.identity(event)
+        if identity is None or self._is_cron_event(event):
+            return
+        try:
+            result = await self.remote_memory.call(
+                identity, "prepare", text=event.message_str or ""
+            )
+        except MemoryBridgeError:
+            logger.warning("[Cyrene Memory] 独立服务召回失败，本轮继续普通对话")
+            return
+        direct = result.get("direct")
+        if direct:
+            if await self._stop_with_direct_reply(event, direct):
+                await self._record_remote_response(event, direct)
+                return
+            self._pilot_direct[event] = direct
+            req.prompt = self._pilot_direct_prompt(direct, req.prompt)
+        elif isinstance(req.prompt, str):
+            req.prompt = (result.get("prefix") or "") + req.prompt
+
+    async def _record_remote_response(self, event, completion):
+        identity = self.remote_memory.identity(event)
+        if identity is None or self._is_cron_event(event):
+            return
+        try:
+            await self.remote_memory.call(
+                identity, "record", text=event.message_str or "", reply=completion or ""
+            )
+        except MemoryBridgeError:
+            logger.warning("[Cyrene Memory] 本轮记忆写入未能确认")
+
+    async def _stop_with_direct_reply(self, event, text: str) -> bool:
+        """澄清/留白在请求前直接发出并停止事件，从源头跳过模型调用。"""
+        if not callable(getattr(event, "stop_event", None)) or not callable(
+            getattr(event, "send", None)
+        ):
+            return False
+        try:
+            from astrbot.api.event import MessageChain
+            from astrbot.api.message_components import Plain
+        except ImportError:  # 老宿主没有公开发送类型，退回原 prompt 注入路径
+            return False
+        try:
+            event.stop_event()
+            await event.send(MessageChain([Plain(text)]))
+        except Exception as e:  # noqa: BLE001 - 直出失败不能让回复链路报错
+            logger.warning(
+                "[Cyrene Memory] Core 回忆接线直出失败: %s", type(e).__name__
+            )
+            return False
+        return True
+
+    def _apply_pilot_direct_response(self, event, resp) -> None:
+        """答案/部分作答直出兜底：直发失败时仍用策略文案覆盖模型输出。"""
+        # A response may only consume text staged by its own request event.
+        text = self._pilot_direct.pop(event, None)
+        if text is None:
+            return
+        try:
+            if hasattr(resp, "completion_text"):
+                resp.completion_text = text
+            elif hasattr(resp, "text"):
+                resp.text = text
+            logger.info("[Cyrene Memory] Core 回忆接线直出已覆盖回复")
+        except Exception as e:
+            logger.warning(f"[Cyrene Memory] Core 回忆接线直出覆盖失败: {e}")
 
 
 
@@ -335,6 +477,10 @@ class CyreneMemoryPlugin(Star):
 
     async def terminate(self):
         """插件重载/卸载：取消登记过的后台任务，并清掉向量缓存。"""
+        if getattr(self, "remote_memory", None) is not None:
+            self._pilot_direct.clear()
+            await super().terminate()
+            return
         pending = [t for t in self._bg_tasks if not t.done()]
         for t in pending:
             t.cancel()
@@ -342,13 +488,24 @@ class CyreneMemoryPlugin(Star):
             logger.info(f"[Cyrene Memory] 已取消 {len(pending)} 个后台任务")
         self._bg_tasks.clear()
         self._qvec_cache.clear()
-        # 承诺入口持有 Core runtime，卸载时关掉，别留句柄
         if getattr(self, "commitments", None) is not None:
             try:
                 self.commitments.close()
             except Exception as e:
                 logger.warning(f"[Cyrene Memory] 关闭承诺入口失败: {e}")
             self.commitments = None
+        if getattr(self, "_pilot_direct", None):
+            self._pilot_direct.clear()
+        if getattr(self, "private_pilot", None) is not None:
+            try:
+                self.private_pilot.close()
+            except Exception:
+                pass
+        if getattr(self, "core_shadow", None) is not None:
+            try:
+                self.core_shadow.close()
+            except Exception:
+                pass
         try:
             await super().terminate()
         except Exception:
@@ -386,7 +543,7 @@ class CyreneMemoryPlugin(Star):
             return 1.0
         return 0.30 + 0.70 * (0.5 ** (age_days / float(halflife_days)))
 
-    async def _recall_l2(self, user_id: str, query: str):
+    async def _recall_l2(self, user_id: str, query: str, event=None):
         """混合召回：关键词 + 向量语义"""
         import json, urllib.request
         tokens = self._extract_tokens(query)
@@ -483,9 +640,132 @@ class CyreneMemoryPlugin(Star):
                             f"{str(x.get('content'))[:14]}={x['_score']:.3f}" for x in final[:3]))
                     except Exception as e:
                         logger.warning(f"[Cyrene Memory] L2 使用痕迹回写失败: {e}")
+            self._shadow_compare(event, query, final)
             return final
         finally:
             conn.close()
+
+    @staticmethod
+    def _normalize_actor(value):
+        """把宿主 sender id 规范成字符串；布尔值不算 actor。"""
+        if isinstance(value, bool):
+            return ""
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, str):
+            return value.strip()
+        return ""
+
+    async def _private_recall_plan(self, event, query: str):
+        """把可信事件交给 pilot；异常或跳过都返回 None，让老链路继续。"""
+        pilot = getattr(self, "private_pilot", None)
+        if pilot is None:
+            return None
+        message = self._shadow_message_from_event(event, query)
+        if message is None:
+            try:
+                pilot.record_skip("event_fields")
+            except Exception:
+                pass
+            logger.info("[Cyrene Memory] Core 回忆接线跳过 reason=event_fields")
+            return None
+        try:
+            plan = await pilot.plan(message)
+        except Exception as e:  # noqa: BLE001 - 接线失败不能影响原回复
+            logger.warning(
+                "[Cyrene Memory] Core 回忆接线异常，回退老链路: %s",
+                type(e).__name__,
+            )
+            return None
+        if plan is None:
+            return None
+        return message, plan
+
+    @staticmethod
+    def _pilot_direct_prompt(text: str, original) -> str:
+        directive = (
+            "【Core 回忆策略 · 授权私聊｜直出】\n"
+            "本轮直接采用以下渲染文本回复，不要扩写、不要补充未列出的记忆：\n"
+            f"{text}\n"
+            "【以上为唯一允许的回复内容】"
+        )
+        if isinstance(original, str) and original:
+            return directive + "\n\n" + original
+        return directive
+
+    def _shadow_message_from_event(self, event, query: str):
+        """把可信 AstrBot 事件字段整理成适配器要的映射。
+
+        身份、会话和连接实例命名空间全部取自事件对象，query 用插件本轮实际
+        使用的检索词，保证 diff 两边问的是同一个问题。这里只做类型规范化，
+        不在这里丢弃分支：缺字段、非私聊、缺命名空间等由 CoreShadow 预检
+        统一计数，且计数原因是固定字符串，不含原始 actor、查询或正文。
+        """
+        if event is None:
+            return None
+        try:
+            raw_actor = event.get_sender_id()
+            if not raw_actor:
+                # AstrBot 的 get_sender_id() 只在 user_id 是 str 时返回；整数
+                # actor 会得到空串。回读原始 sender.user_id，交给统一规范化。
+                sender = getattr(getattr(event, "message_obj", None), "sender", None)
+                raw_actor = getattr(sender, "user_id", None)
+            sender_id = self._normalize_actor(raw_actor)
+            session_id = event.get_session_id()
+            session_id = "" if session_id is None else str(session_id)
+            sender_name = event.get_sender_name()
+            sender_name = "" if sender_name is None else str(sender_name)
+            namespace = event.get_platform_id()
+            namespace = "" if namespace is None else str(namespace)
+            message_type = event.get_message_type()
+            message_type = getattr(message_type, "value", message_type)
+            message_type = "" if message_type is None else str(message_type)
+        except Exception:
+            return None
+        try:
+            timestamp = event.message_obj.timestamp
+        except Exception:
+            timestamp = None
+        if timestamp is None:
+            timestamp = time.time()
+        return {
+            "session_id": session_id,
+            "sender_id": sender_id,
+            "sender_name": sender_name,
+            "content": query or "",
+            "timestamp": timestamp,
+            "message_type": message_type,
+            "host_namespace": namespace,
+        }
+
+    def _shadow_compare(self, event, query: str, legacy_rows) -> None:
+        """Core 影子对照：只记日志，永不抛、永不改 final。
+
+        事件上下文只在这里从可信对象读取；CoreShadow 在打开 Runtime 之前
+        完成私聊、命名空间、授权身份和开关状态预检并计数。
+        """
+        shadow = getattr(self, "core_shadow", None)
+        if shadow is None:
+            return None
+        try:
+            message = self._shadow_message_from_event(event, query)
+            if message is None:
+                self._log_shadow_skip("event_fields")
+                return None
+            texts = []
+            for row in legacy_rows or []:
+                try:
+                    texts.append(str(row["content"]))
+                except Exception:
+                    continue
+            return shadow.compare(message, texts)
+        except Exception as e:
+            logger.debug("[Cyrene Memory] Core 影子跳过: %s", type(e).__name__)
+            return None
+
+    def _log_shadow_skip(self, reason: str) -> None:
+        """门禁前的跳过也要留一行：原因固定，不含原值。"""
+        logger.info("[Cyrene Memory] Core 影子跳过 reason=%s", reason)
 
     async def _recall_l1(self, user_id: str, query: str, top: int = 2):
         """L1 工作记忆召回：向量优先，关键词兜底。工作记忆是过程性事实，阈值放宽到 0.35
@@ -635,7 +915,7 @@ class CyreneMemoryPlugin(Star):
             pass
         return False
 
-    async def _build_memory_block(self, user_id: str, query: str = "") -> str:
+    async def _build_memory_block(self, user_id: str, query: str = "", event=None) -> str:
         header = (
             "【系统注入的记忆上下文】\n"
             "以下内容是背景参考，帮助你知道对方是谁、在意什么。\n"
@@ -647,7 +927,8 @@ class CyreneMemoryPlugin(Star):
             "- 【L1 冲突检查】：如果发现新的技术事实与上述 L1 冲突（如路径变化），必须使用 cyrene_update_working_memory，填写 old_key 进行覆盖融合！\n"
             "- 如果用户透露了长期偏好、习惯、身份，【必须调用】cyrene_update_profile。\n"
             "- 如果用户完成了某事、发生了情绪波动，【必须调用】cyrene_record_event。\n"
-            "- 如果涉及复杂的排查、开发、配置，或者之前挂起的任务有进展，【必须调用】cyrene_update_task。\n"
+            "- 接续已有项目时，必要时用 cyrene_search 的 tasks 范围查交接；确认有进展后沿用原项目标题，用 cyrene_update_task 更新。\n"
+            "- 新的复杂排查、开发或配置任务用 cyrene_update_task 记录。\n"
             "请静默调用工具，不要在回复中提及。\n"
         )
         budget = max(self.max_chars - len(header), 240)
@@ -670,10 +951,11 @@ class CyreneMemoryPlugin(Star):
         ident_spill = []  # 未进块的 identity 条目（恒定身份优先回收）
 
         # 1. 任务黑板（最高优先级，15%）
-        active_tasks = self.storage.get_active_tasks(user_id, limit=3)
-        if active_tasks:
-            ls = ["### 当前挂起的核心任务"]
-            for t in active_tasks:
+        matching_tasks = recall_tasks(self.storage, user_id, query)
+        display_tasks = matching_tasks or self.storage.get_active_tasks(user_id, limit=3)
+        if display_tasks:
+            ls = ["### 相关项目交接" if matching_tasks else "### 当前挂起的核心任务"]
+            for t in display_tasks:
                 ls.append(f"- [{t['status'].upper()}] {t['title']}：{t['summary']}")
             kept = take(ls, 0.15)
             if len(kept) > 1:
@@ -763,7 +1045,7 @@ class CyreneMemoryPlugin(Star):
 
         # 4. L2 相关事件（14%，最多 3 条）
         if self.inject_l2:
-            l2 = await self._recall_l2(user_id, query)
+            l2 = await self._recall_l2(user_id, query, event=event)
             if l2:
                 ls = ["### L2 长期事件（相关）"]
                 for r in l2[:3]:
@@ -835,6 +1117,7 @@ class CyreneMemoryPlugin(Star):
 
     # ---------- 命令 ----------
     @filter.command("cyrene_status")
+    @via_memory_service()
     async def cyrene_status(self, event: AstrMessageEvent):
         compat = self.config.get("livingmemory_compat", {})
         inj = self.config.get("memory_injection", {})
@@ -849,6 +1132,7 @@ class CyreneMemoryPlugin(Star):
         )
 
     @filter.command("cyrene_recall")
+    @via_memory_service()
     async def cyrene_recall(self, event: AstrMessageEvent):
         msg = event.message_str.strip()
         parts = msg.split(maxsplit=1)
@@ -857,6 +1141,7 @@ class CyreneMemoryPlugin(Star):
         yield event.plain_result(self.reader.format_for_prompt(memories, keyword))
 
     @filter.command("cyrene_remember")
+    @via_memory_service()
     async def cyrene_remember(self, event: AstrMessageEvent):
         msg = event.message_str.strip()
         parts = msg.split(maxsplit=1)
@@ -873,6 +1158,7 @@ class CyreneMemoryPlugin(Star):
         yield event.plain_result(f"已写入 L0: [{category}] {key} = {value}")
 
     @filter.command("cyrene_profile")
+    @via_memory_service()
     async def cyrene_profile(self, event: AstrMessageEvent):
         user_id = event.get_sender_id()
         rows = self.storage.get_l0(user_id)
@@ -887,6 +1173,11 @@ class CyreneMemoryPlugin(Star):
     @filter.on_llm_response()
     async def on_llm_response(self, event: AstrMessageEvent, response: LLMResponse):
         """每轮 LLM 回复后写入 L1 工作记忆（仅私聊，非命令）"""
+        # 澄清/留白先覆盖成策略渲染，后续落库也记实际回复。
+        self._apply_pilot_direct_response(event, response)
+        if getattr(self, "remote_memory", None) is not None:
+            await self._record_remote_response(event, getattr(response, "completion_text", ""))
+            return
         if not self.inject_enabled:
             return
         if not self._is_private_chat(event):
@@ -1031,6 +1322,22 @@ class CyreneMemoryPlugin(Star):
     @filter.on_llm_tool_respond()
     async def on_tool_respond(self, event: AstrMessageEvent, tool, tool_args, tool_result):
         """每次工具调用结束后记一条事件：库里只放摘要，原文单独落文件。"""
+        client = getattr(self, "remote_memory", None)
+        if client is not None:
+            identity = client.identity(event)
+            if identity is not None and not self._is_cron_event(event):
+                name = getattr(tool, "name", None) or getattr(tool, "func_name", None) or "tool"
+                output = getattr(tool_result, "content", "") or ""
+                if isinstance(output, list):
+                    output = "\n".join(str(getattr(part, "text", part)) for part in output)
+                try:
+                    await client.call(
+                        identity, "tool_result", name=str(name), arguments=str(tool_args)[:300],
+                        output=str(output)[:200000],
+                    )
+                except MemoryBridgeError:
+                    logger.warning("[Cyrene Memory] 工具记录写入未能确认")
+            return
         if not self.inject_enabled:
             return
         try:
@@ -1074,11 +1381,12 @@ class CyreneMemoryPlugin(Star):
             logger.warning(f"[Cyrene Memory] 工具事件写入失败: {e}")
 
     @filter.command("cyrene_inject_preview")
+    @via_memory_service()
     async def cyrene_inject_preview(self, event: AstrMessageEvent):
         """预览当前会注入的记忆块"""
         user_id = event.get_sender_id()
         query = (event.message_str or "").strip()
-        block = await self._build_memory_block(user_id, query)
+        block = await self._build_memory_block(user_id, query, event=event)
         if not block:
             yield event.plain_result("当前无可注入内容。")
             return
@@ -1086,6 +1394,7 @@ class CyreneMemoryPlugin(Star):
 
 
     @filter.command("cyrene_facts")
+    @via_memory_service()
     async def cyrene_facts(self, event: AstrMessageEvent, kind: str = ""):
         """查看确定性抽取出来的专名（路径/端口/网址/命令/报错/文件/编号）"""
         from .extractor import KIND_LABELS
@@ -1114,6 +1423,7 @@ class CyreneMemoryPlugin(Star):
         yield event.plain_result("\n".join(lines))
 
     @filter.llm_tool(name="cyrene_update_profile")
+    @via_memory_service(tool=True)
     async def cyrene_update_profile(self, event: AstrMessageEvent,
                                      category: str, key: str, value: str):
         '''更新"用户本人"的核心画像（L0）或关系状态。
@@ -1169,6 +1479,7 @@ class CyreneMemoryPlugin(Star):
         yield f"已记录 L0：{category}/{key}"
 
     @filter.command("cyrene_l0_clear")
+    @via_memory_service()
     async def cyrene_l0_clear(self, event: AstrMessageEvent):
         """清空当前用户的 L0 画像（仅用于调试）"""
         user_id = event.get_sender_id()
@@ -1183,6 +1494,7 @@ class CyreneMemoryPlugin(Star):
 
 
     @filter.command("cyrene_webui")
+    @via_memory_service()
     async def cyrene_webui(self, event: AstrMessageEvent):
         """提示 WebUI 页面访问路径"""
         if not getattr(self, "page_api", None):
@@ -1196,6 +1508,7 @@ class CyreneMemoryPlugin(Star):
 
 
     @filter.command("cyrene_l1_clear")
+    @via_memory_service()
     async def cyrene_l1_clear(self, event: AstrMessageEvent):
         """清空当前用户的 L1（调试用）"""
         import sqlite3
@@ -1281,9 +1594,10 @@ class CyreneMemoryPlugin(Star):
         return None
 
     @filter.llm_tool(name="cyrene_record_event")
+    @via_memory_service(tool=True)
     async def cyrene_record_event(self, event: AstrMessageEvent,
                                    content: str, sentiment: str = "neutral",
-                                   tags: str = "", importance: str = "0.5",
+                                   tags: str = "", importance: float = 0.5,
                                    emotion_note: str = ""):
         '''记录一条长期事件到 L2（Episodic Memory）。
         只要用户提到了【做成了某件事、遇到了挫折、情绪有明显的起伏】，就可以调用。
@@ -1303,7 +1617,16 @@ class CyreneMemoryPlugin(Star):
         import json
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
         senti = sentiment if sentiment in ("positive", "neutral", "negative") else "neutral"
-        imp = max(0.0, min(1.0, float(importance) if importance else 0.5))
+        try:
+            if isinstance(importance, bool):
+                raise ValueError("importance must be numeric")
+            numeric_importance = 0.5 if importance == "" else float(importance)
+            if not math.isfinite(numeric_importance):
+                raise ValueError("importance must be finite")
+        except (TypeError, ValueError, OverflowError):
+            yield "记忆工具参数无效，重要度需为有效数字。"
+            return
+        imp = max(0.0, min(1.0, numeric_importance))
 
         # ---- 语义查重：命中则并入既有条目，不再新增 ----
         try:
@@ -1339,6 +1662,7 @@ class CyreneMemoryPlugin(Star):
         yield f"已记录 L2 事件：{content}"
 
     @filter.command("cyrene_l2_clear")
+    @via_memory_service()
     async def cyrene_l2_clear(self, event: AstrMessageEvent):
         """清空当前用户的 L2（调试用）"""
         import sqlite3
@@ -1655,15 +1979,16 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
 
     # ---------- 按需检索：执行过程中主动回查 ----------
     @filter.llm_tool(name="cyrene_search")
+    @via_memory_service(tool=True)
     async def cyrene_search(self, event: AstrMessageEvent, query: str,
                             scope: str = "all", top: int = 5):
-        '''在执行过程中主动检索记忆（工作记忆 + 长期事件）。
+        '''在执行过程中主动检索记忆（项目交接、工作记忆和长期事件）。
 
         记忆块只在本轮开场注入一次，长任务跑到中途、需要回忆之前定过的路径/结论/待办时，用本工具回查。
 
         Args:
             query (string): 检索关键词，如 "openlist 挂载"、"压缩参数"
-            scope (string): all / l1（工作记忆）/ l2（长期事件），默认 all
+            scope (string): all / tasks（项目交接）/ l1（工作记忆）/ l2（长期事件），默认 all
             top (int): 返回条数，1-8，默认 5
         '''
         user_id = event.get_sender_id()
@@ -1678,13 +2003,21 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         scope = (scope or "all").lower()
         parts = []
         try:
+            if scope in ("all", "tasks"):
+                tasks = recall_tasks(self.storage, user_id, q, limit=min(top, 3))
+                if tasks:
+                    parts.append("【项目交接 · 当前记录】\n" + "\n".join(
+                        f"· [{t['status']}] {t['title']} → {t['summary'][:360]}" for t in tasks))
+                    if scope == "all" and is_current_progress_query(q):
+                        yield "\n\n".join(parts)[:1600]
+                        return
             if scope in ("all", "l1", "working"):
                 l1 = await self._recall_l1(user_id, q, top=top)
                 if l1:
                     parts.append("【工作记忆】\n" + "\n".join(
                         f"· {d.get('key')} → {str(d.get('value'))[:200]}" for d in l1))
             if scope in ("all", "l2", "event"):
-                l2 = await self._recall_l2(user_id, q)
+                l2 = await self._recall_l2(user_id, q, event=event)
                 if l2:
                     parts.append("【长期事件】\n" + "\n".join(
                         f"· {str(d.get('content'))[:180]}" for d in l2[:top]))
@@ -1698,6 +2031,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         yield (f"【记忆检索 · {q}】\n" + "\n\n".join(parts))[:1600]
 
     @filter.llm_tool(name="cyrene_get")
+    @via_memory_service(tool=True)
     async def cyrene_get(self, event: AstrMessageEvent, key: str):
         '''按名称读取一条记忆的完整内容（先常驻画像，再工作记忆，最后长期事件）。
 
@@ -1747,6 +2081,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         yield (f"【{k}】\n" + "\n".join(parts))[:1500]
 
     @filter.llm_tool(name="cyrene_update_task")
+    @via_memory_service(tool=True)
     async def cyrene_update_task(self, event: AstrMessageEvent, 
                                  title: str, summary: str, status: str = "active"):
         '''更新或创建一个长线任务（Task Board）。
@@ -1754,6 +2089,8 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         触发条件：当用户要求进行复杂的、多步骤的排查、写代码、配置环境时，【必须立即调用本工具创建任务】。
         当任务有新的进展、或者遇到阻碍时，更新 summary 并保持 active/paused。
         当任务彻底完成时，将 status 设为 "done"。
+        跨会话交接时，从 tasks 检索结果沿用该项目的原有标题。按「下一步、当前进度、卡点、
+        目标、已核实的资料绝对路径」填写简短交接；需保留上一条仍有效的资料路径和决定。
 
         Args:
             title (string): 任务核心标题，如 "配置 MCP 通信"、"排查安卓构建"
@@ -1765,11 +2102,24 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
             yield "无法识别用户，未记录。"
             return
         
+        existing = self.storage.get_task_summary(user_id, title)
+        if has_sections(existing) and not has_sections(summary):
+            # 已有分段的交接记录，不接受无标签整段文本：整体覆盖会把
+            # 要求、资料、下一步一起抹掉。不写库，要求按段重提。
+            logger.info(f"[Cyrene Memory] Task 写回被拒（无分段标签）: {title}")
+            yield (
+                f"未写入：[{title}] 已有分段记录，这条摘要没有分段标签，"
+                "整体覆盖会丢掉未提交的内容。请按「进度：…；下一步：…」分段重提，"
+                "其余段落会自动保留。"
+            )
+            return
+
         self.storage.upsert_task(user_id, title, status, summary)
         logger.info(f"[Cyrene Memory] Task 更新: {title} [{status}]")
         yield f"已更新任务：[{status}] {title}"
 
     @filter.llm_tool(name="cyrene_update_working_memory")
+    @via_memory_service(tool=True)
     async def cyrene_update_working_memory(self, event: AstrMessageEvent, key: str, value: str, old_key: str = "", force: str = ""):
         '''更新当前的工作记忆（L1）。
         

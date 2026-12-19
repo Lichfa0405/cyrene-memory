@@ -23,8 +23,16 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
-from astrbot.api import logger
 
+try:
+    from astrbot.api import logger
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot":
+        raise
+    try:
+        from .standalone_host import logger
+    except ImportError:
+        from standalone_host import logger
 _DEFAULT_LOGGER = logger
 
 __all__ = ["CommitmentEntry", "CommitmentEntryError", "CandidateTicket"]

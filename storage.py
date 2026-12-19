@@ -1,8 +1,18 @@
+import re
 import os
 import time
 import sqlite3
 
-from astrbot.api import logger
+try:
+    from astrbot.api import logger
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot":
+        raise
+    try:
+        from .standalone_host import logger
+    except ImportError:
+        from standalone_host import logger
+
 
 DB_PATH = "/root/astrbot-data/data/plugin_data/astrbot_plugin_cyrene_memory/cyrene_memory.db"
 
@@ -34,7 +44,85 @@ def resolve_db_path(db_path: str | None = None) -> str:
 SCHEMA_VERSION = 2
 
 
+TASK_SECTION_LABELS = (
+    "作业要求", "要求", "资料位置", "资料", "当前进度", "进度",
+    "下一步", "卡点", "结论",
+)
+_TASK_SECTION_ALIASES = {
+    "作业要求": "要求",
+    "资料位置": "资料",
+    "当前进度": "进度",
+}
+_SECTION_RE = re.compile(r"^\s*([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z ]{0,7})\s*[：:]\s*(.*)$")
+
+
+def _split_sections(text):
+    """把摘要拆成 (有序标签段 dict, 自由文本 list)。
+
+    交接记录里常见「要求：… ；资料：…；进度：…」这种一行到底的写法，
+    所以既按换行也按分号切，再按「标签：」识别段。
+    """
+    sections = {}
+    free = []
+    if not text:
+        return sections, free
+    for raw in re.split(r"[\n;；]+", text):
+        piece = raw.strip(" 。\t")
+        if not piece:
+            continue
+        match = _SECTION_RE.match(piece)
+        if match and match.group(1).strip() in TASK_SECTION_LABELS:
+            sections[match.group(1).strip()] = match.group(2).strip()
+        elif match and match.group(1).strip() not in TASK_SECTION_LABELS:
+            free.append(piece)
+        else:
+            free.append(piece)
+    return sections, free
+
+
+def merge_summary(old, new):
+    """写回只覆盖明确提交的段，其余段落保留。
+
+    反例：库里已有「要求 / 资料 / 进度 / 下一步」四段，模型只提交
+    「听力第一套已做完；下一步：写作初稿」，整体覆盖会把要求和资料抹掉。
+    """
+    old = (old or "").strip()
+    new = (new or "").strip()
+    if not old:
+        return new
+    if not new:
+        return old
+    old_sections, old_free = _split_sections(old)
+    new_sections, new_free = _split_sections(new)
+    if not old_sections:
+        return new
+    merged = {}
+    display_labels = {}
+    for sections in (old_sections, new_sections):
+        for label, value in sections.items():
+            canonical = _TASK_SECTION_ALIASES.get(label, label)
+            display_labels.setdefault(canonical, label)
+            merged[canonical] = value
+    joiner = "\n" if "\n" in old else "；"
+    parts = []
+    for label, value in merged.items():
+        if value:
+            parts.append(f"{display_labels[label]}：{value}")
+    if new_free:
+        parts.extend(new_free)
+    elif old_free and not new_sections:
+        parts.extend(old_free)
+    return joiner.join(parts)
+
+
+def has_sections(text):
+    """文本里是否已经有可识别的分段标签。"""
+    sections, _ = _split_sections(text or "")
+    return bool(sections)
+
+
 class CyreneStorage:
+
     def __init__(self, db_path: str | None = None):
         self.db_path = resolve_db_path(db_path)
         parent = os.path.dirname(self.db_path) or "."
@@ -739,11 +827,12 @@ class CyreneStorage:
         conn = self._conn()
         try:
             # 检查是否存在同名且未完成的任务
-            row = conn.execute("SELECT id FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'", (user_id, title)).fetchone()
+            row = conn.execute("SELECT id, summary FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'", (user_id, title)).fetchone()
             if row:
+                merged = merge_summary(row["summary"] or "", summary or "")
                 conn.execute(
                     "UPDATE tasks SET status = ?, summary = ?, updated_at = ? WHERE id = ?",
-                    (status, summary, now, row["id"])
+                    (status, merged, now, row["id"])
                 )
             else:
                 conn.execute(
@@ -751,6 +840,18 @@ class CyreneStorage:
                     (user_id, title, status, summary, now, now)
                 )
             conn.commit()
+        finally:
+            conn.close()
+
+    def get_task_summary(self, user_id: str, title: str):
+        """取同名未完成任务的当前摘要，没有则返回 None。"""
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT summary FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'",
+                (user_id, title),
+            ).fetchone()
+            return row["summary"] if row else None
         finally:
             conn.close()
 

@@ -2,7 +2,16 @@ import os
 import sqlite3
 import time
 
-from astrbot.api import logger
+try:
+    from astrbot.api import logger
+except ModuleNotFoundError as exc:
+    if exc.name != "astrbot":
+        raise
+    try:
+        from .standalone_host import logger
+    except ImportError:
+        from standalone_host import logger
+
 
 
 MAX_KEYWORD_TERMS = 8      # 关键词最多保留几个词
@@ -140,8 +149,11 @@ class LivingMemoryReader:
     def read_memories(self, limit: int = 10, min_importance: float = 0.3, keyword: str = ""):
         if not self.enabled:
             return []
-        if not self.db_path or not os.path.exists(self.db_path):
-            logger.error(f"[Cyrene Memory] 数据库不存在: {self.db_path}")
+        if not self.db_path:
+            logger.info("[Cyrene Memory] LivingMemory 兼容库未配置（db_path 为空），只读补充跳过")
+            return []
+        if not os.path.exists(self.db_path):
+            logger.warning(f"[Cyrene Memory] LivingMemory 兼容库不存在，只读补充跳过: {self.db_path}")
             return []
 
         # 语义轨：关键词搜索
