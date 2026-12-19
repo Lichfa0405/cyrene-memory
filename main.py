@@ -37,6 +37,7 @@ from .recall import is_current_progress_query, recall_tasks
 from .page_api import CyrenePageApi
 from .remote_page import RemotePageApi
 from .remote_memory import MemoryBridgeError, RemoteMemory, via_memory_service
+from .pilot_bridge import build_pilot
 from .commitment_entry import (
     CommitmentEntry,
     CommitmentEntryError,
@@ -50,6 +51,7 @@ class CyreneMemoryPlugin(Star):
     def __init__(self, context: Context, config: dict):
         super().__init__(context)
         self.config = config
+        self.pilot = build_pilot()
         remote_config = config.get("remote_memory", {})
         self.remote_memory = None
         if remote_config.get("enabled", False):
@@ -2080,6 +2082,283 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         logger.info(f"[Cyrene Memory] cyrene_get 命中 {len(parts)} 条: {k}")
         yield (f"【{k}】\n" + "\n".join(parts))[:1500]
 
+    @filter.llm_tool(name="cyrene_create_project")
+    @via_memory_service(tool=True)
+    async def cyrene_create_project(self, event: AstrMessageEvent, label: str):
+        """创建一个项目（试点隔离）。"""
+        sid = event.get_session_id()
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        yield str(self.pilot.create(sid, label))
+
+    @filter.llm_tool(name="cyrene_bind_project")
+    @via_memory_service(tool=True)
+    async def cyrene_bind_project(self, event: AstrMessageEvent, project_id: str):
+        """显式绑定当前会话到一个项目。"""
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        yield str(self.pilot.bind(event.get_session_id(), project_id))
+
+    @filter.llm_tool(name="cyrene_read_project")
+    @via_memory_service(tool=True)
+    async def cyrene_read_project(self, event: AstrMessageEvent):
+        """读取当前会话绑定项目的快照与修订号。"""
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        yield str(self.pilot.read(event.get_session_id()))
+
+    @filter.llm_tool(name="cyrene_rename_project")
+    @via_memory_service(tool=True)
+    async def cyrene_rename_project(self, event: AstrMessageEvent, project_id: str, label: str):
+        """重命名项目显示名（不改项目 ID）。"""
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        yield str(self.pilot.rename(event.get_session_id(), project_id, label))
+
+    @filter.llm_tool(name="cyrene_patch_project")
+    @via_memory_service(tool=True)
+    async def cyrene_patch_project(self, event: AstrMessageEvent, project_id: str, revision: int, progress: str = "", blocker: str = "", next_step: str = "", deadline: str = ""):
+        """带修订号写回项目进度；旧修订返回冲突。"""
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        changes = {k: v for k, v in {"progress": progress, "blocker": blocker, "next_step": next_step, "deadline": deadline}.items() if v != ""}
+        yield str(self.pilot.patch(event.get_session_id(), project_id, revision, changes))
+
+    @filter.llm_tool(name="cyrene_read_progress")
+    @via_memory_service(tool=True)
+    async def cyrene_read_progress(self, event: AstrMessageEvent):
+        """QQ 指定私聊只读已由项目主人明确发布的共享进度。"""
+        if not getattr(self, "pilot", None):
+            yield "试点未启用。"; return
+        res = self.pilot.read_progress(event.get_platform_id(), event.get_session_id())
+        if isinstance(res, dict):
+            status = res.get("status")
+            ticket = res.get("share_ticket")
+            state = {"shared": status == "ok" or bool(ticket),
+                     "status": status, "ticket": ticket}
+            # Request-local carrier: the standalone bridge reads this exact
+            # event after the tool call, never a per-session side slot.
+            try:
+                event._pilot_bridge_share = state
+            except Exception:
+                pass
+            try:
+                event.set_extra("_pilot_bridge_share", state)
+            except Exception:
+                pass
+            public = {"status": status}
+            if res.get("progress") is not None:
+                public["progress"] = res["progress"]
+            yield str(public)
+        else:
+            yield str(res)
+
+    @filter.on_decorating_result()
+    async def pilot_qq_final_gate(self, event: AstrMessageEvent):
+        """最终发送前复核：可暂停等待测试指令，超时取消；撤销后剥离并清空。"""
+        if os.environ.get("PILOT_QQ_GATE") != "1":
+            return
+        target = os.environ.get("PILOT_QQ_PLATFORM", "pilot-qq")
+        account = os.environ.get("PILOT_QQ_ACCOUNT", "pilot-user")
+        umo = getattr(event, "unified_msg_origin", "")
+        if umo != f"{target}:FriendMessage:{account}":
+            return
+        result = event.get_result()
+        if result is None or not getattr(result, "chain", None):
+            return
+        import uuid as _uuid, asyncio as _asyncio, json as _json, time as _time
+        reqid = _uuid.uuid4().hex[:10]
+        try:
+            event.set_extra("_pilot_req_id", reqid)
+        except Exception:
+            pass
+        text = " ".join(str(getattr(c, "text", "")) for c in result.chain)
+        marker = os.environ.get("PILOT_QQ_PAUSE_MARKER", "示例分享")
+        hold_marker = os.environ.get("PILOT_QQ_HOLD_MARKER", "示例分享暂停")
+        hold_timeout = float(os.environ.get("PILOT_QQ_HOLD_TIMEOUT", "25") or 25)
+        ctl_path = os.environ.get("PILOT_QQ_HOLD_CTL", "/tmp/pilot_qq_hold.json")
+        canceled = False
+        if hold_marker and hold_marker in text:
+            logger.info(f"[pilot_gate] HOLD_START req={reqid} chars={len(text)} timeout={hold_timeout}")
+            deadline = _time.time() + hold_timeout
+            action = None
+            while _time.time() < deadline:
+                try:
+                    with open(ctl_path, "r", encoding="utf-8") as fh:
+                        cmd = _json.load(fh)
+                    if isinstance(cmd, dict) and str(cmd.get("req", "")) == reqid:
+                        action = str(cmd.get("action", ""))
+                        try:
+                            os.remove(ctl_path)
+                        except OSError:
+                            pass
+                        break
+                except Exception:
+                    pass
+                await _asyncio.sleep(0.2)
+            if action == "release":
+                logger.info(f"[pilot_gate] HOLD_RELEASE req={reqid} action=release")
+            else:
+                canceled = True
+                logger.info(f"[pilot_gate] HOLD_RELEASE req={reqid} action={action or 'timeout'} canceled=1")
+        if canceled:
+            result.chain = []
+            try:
+                event.set_result(None)
+            except Exception:
+                pass
+            logger.info(f"[pilot_gate] FINAL req={reqid} allow=False live=N stripped=0 kept=0 chars=0 blocked=0 canceled=1")
+            return
+        remote = getattr(self, "remote_memory", None)
+        share_marked = False
+        share_ticket, share_status = None, ""
+        if remote is not None and hasattr(remote, "share_state"):
+            try:
+                state = remote.share_state(event)
+                share_marked = bool(state.get("shared"))
+                share_ticket = state.get("ticket")
+                share_status = state.get("status") or ""
+            except Exception:
+                share_marked, share_status = True, "unavailable"
+        else:
+            try:
+                state = getattr(event, "_pilot_share_state", None)
+            except Exception:
+                state = None
+            if isinstance(state, dict):
+                share_marked = bool(state.get("shared"))
+                share_ticket = state.get("ticket")
+                share_status = state.get("status") or ""
+            try:
+                ticket = event.get_extra("_pilot_share_ticket", None)
+                status = event.get_extra("_pilot_share_status", None)
+                if isinstance(ticket, str) and ticket:
+                    share_ticket, share_marked = ticket, True
+                if isinstance(status, str) and status:
+                    share_status = status
+                    if status == "ok":
+                        share_marked = True
+            except Exception:
+                pass
+        # Keep a whole-turn shared mark once any shared body was handed out.
+        # A missing/lost ticket must still cancel the entire reply.
+        if share_marked or share_ticket or share_status == "ok":
+            # A turn that consumed published progress is a shared reply. It
+            # must be re-authorized as a whole; never let rewritten text pass
+            # because an old-vs-live string comparison missed it.
+            allow, status = False, "unavailable"
+            if not share_ticket:
+                status = "missing_ticket"
+            elif getattr(self, "remote_memory", None) is not None:
+                try:
+                    identity = self.remote_memory.identity(event)
+                    if identity is None:
+                        status = "denied"
+                    else:
+                        g = await self.remote_memory.call(
+                            identity, "gate_finish", ticket=str(share_ticket)
+                        )
+                        allow = bool(g.get("allow"))
+                        status = str(g.get("status") or ("ok" if allow else "denied"))
+                except Exception:
+                    allow, status = False, "unavailable"
+            elif getattr(self, "pilot", None) is not None:
+                try:
+                    g = self.pilot.finish_gate(
+                        event.get_platform_id(),
+                        event.get_session_id(),
+                        str(share_ticket),
+                    )
+                    allow = bool(g.get("allow"))
+                    status = str(g.get("status") or ("ok" if allow else "denied"))
+                except Exception:
+                    allow, status = False, "unavailable"
+            if not allow:
+                stripped = len(result.chain or [])
+                result.chain = []
+                try:
+                    event.set_result(None)
+                except Exception:
+                    pass
+                logger.info(f"[pilot_gate] FINAL req={reqid} allow=False mode=shared status={status} stripped={stripped} kept=0 chars=0")
+                return
+            remaining = sum(len(str(getattr(c, "text", ""))) for c in (result.chain or []))
+            logger.info(f"[pilot_gate] FINAL req={reqid} allow=True mode=shared status={status} stripped=0 kept={len(result.chain or [])} chars={remaining}")
+            self._guard_pilot_send(event, reqid)
+            return
+        allow, live, blocked = False, "", []
+        if getattr(self, "remote_memory", None) is not None:
+            try:
+                identity = self.remote_memory.identity(event)
+                if identity is not None:
+                    g = await self.remote_memory.call(identity, "gate")
+                    allow = bool(g.get("allow"))
+                    live = g.get("live") or ""
+                    blocked = [str(b) for b in (g.get("blocked") or []) if b]
+            except Exception:
+                allow = False
+        from .pilot_gate import filter_chain
+        kept, stripped = filter_chain(result.chain or [], allow=allow, live=live,
+                                      blocked=blocked, marker=marker)
+        result.chain = kept
+        remaining = sum(len(str(getattr(c, "text", ""))) for c in (result.chain or []))
+        logger.info(f"[pilot_gate] FINAL req={reqid} allow={allow} mode=normal live={'Y' if allow else 'N'} stripped={stripped} kept={len(result.chain or [])} chars={remaining} blocked={len(blocked)}")
+        if not result.chain:
+            try:
+                event.set_result(None)
+            except Exception:
+                pass
+            return
+        self._guard_pilot_send(event, reqid)
+
+    def _guard_pilot_send(self, event, reqid):
+        """Make RespondStage send failures log metadata, not message bodies."""
+        original = getattr(event, "send", None)
+        if not callable(original) or getattr(event, "_pilot_send_guard", False):
+            return
+
+        async def guarded_send(message):
+            try:
+                return await original(message)
+            except Exception as exc:
+                try:
+                    chain = getattr(message, "chain", None)
+                    if isinstance(chain, list):
+                        chain.clear()
+                except Exception:
+                    pass
+                logger.error(f"[pilot_send] SEND_FAIL req={reqid} error_type={type(exc).__name__}")
+                raise RuntimeError("消息发送失败") from None
+
+        try:
+            event._pilot_send_guard = True
+            event.send = guarded_send
+        except Exception:
+            pass
+
+    @filter.after_message_sent()
+    async def pilot_qq_after_sent(self, event: AstrMessageEvent):
+        if os.environ.get("PILOT_QQ_GATE") != "1":
+            return
+        target = os.environ.get("PILOT_QQ_PLATFORM", "pilot-qq")
+        account = os.environ.get("PILOT_QQ_ACCOUNT", "pilot-user")
+        umo = getattr(event, "unified_msg_origin", "")
+        if umo != f"{target}:FriendMessage:{account}":
+            return
+        reqid = "?"
+        try:
+            reqid = event.get_extra("_pilot_req_id", "?")
+        except Exception:
+            pass
+        text = ""
+        try:
+            result = event.get_result()
+            if result is not None and getattr(result, "chain", None):
+                text = " ".join(str(getattr(c, "text", "")) for c in result.chain)
+        except Exception:
+            pass
+        logger.info(f"[pilot_send] AFTER_SENT req={reqid} chars={len(text)}")
+
     @filter.llm_tool(name="cyrene_update_task")
     @via_memory_service(tool=True)
     async def cyrene_update_task(self, event: AstrMessageEvent, 
@@ -2100,6 +2379,10 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         user_id = event.get_sender_id()
         if not user_id:
             yield "无法识别用户，未记录。"
+            return
+        if getattr(self, "pilot", None) and self.pilot.legacy_denied(event.get_session_id(), title):
+            logger.info(f"[Cyrene Memory] 旧入口被服务端拒绝（受管项目）: {title}")
+            yield "已拒绝：该任务受管于项目试点，旧入口不能写入。"
             return
         
         existing = self.storage.get_task_summary(user_id, title)

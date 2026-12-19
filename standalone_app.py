@@ -15,6 +15,7 @@ from cyrene_mind.runtime import build_runtime, legacy_pipeline
 from . import private_recall
 from .main import CyreneMemoryPlugin
 from .page_api import PAGE_API_PREFIX
+from .pilot_bridge import progress_bridge_response
 from .remote_memory import bridge_token
 from .standalone_host import (
     NAMESPACE,
@@ -334,6 +335,20 @@ class LocalChat:
                 await self.plugin.on_llm_response(event, response)
                 return {"ok": True}
             name = _bridge_text(payload, "name", 128)
+            if action == "gate":
+                pilot = getattr(self.plugin, "pilot", None)
+                if pilot is None:
+                    return {"allow": False, "live": "", "blocked": []}
+                return pilot.gate(payload.get("platform_id"), session)
+            if action == "gate_finish":
+                pilot = getattr(self.plugin, "pilot", None)
+                if pilot is None:
+                    return {"allow": False, "status": "unavailable"}
+                return pilot.finish_gate(
+                    payload.get("platform_id"),
+                    session,
+                    _bridge_text(payload, "ticket", 512),
+                )
             if action == "command" and name in self.commands:
                 args = _bridge_text(payload, "arguments", 8192)
                 event.message_str = f"/{name} {args}".strip()
@@ -348,6 +363,8 @@ class LocalChat:
                     else json.dumps(raw_arguments),
                     record_evidence=False,
                 )
+                if name == "cyrene_read_progress":
+                    return progress_bridge_response(event, result)
                 return {"reply": result}
             if action == "page":
                 suffix = _bridge_text(payload, "suffix", 200)
@@ -376,6 +393,23 @@ class LocalChat:
                 )
                 return {"ok": True}
             raise KeyError("unknown memory operation")
+
+    def pilot_owner(self, payload):
+        """Trusted owner control plane for preview/approve/revoke (not an LLM tool)."""
+        pilot = getattr(self.plugin, "pilot", None)
+        if pilot is None:
+            raise KeyError("pilot disabled")
+        action = payload.get("action")
+        sid = payload.get("session_id", "")
+        if not isinstance(sid, str):
+            raise ValueError("session_id 无效")
+        if action == "preview":
+            return pilot.owner_preview(sid, payload.get("progress", ""), int(payload.get("ttl", 300)))
+        if action == "approve":
+            return pilot.owner_approve(sid, payload.get("preview_id", ""))
+        if action == "revoke":
+            return pilot.owner_revoke(sid)
+        raise ValueError("unknown owner action")
 
     async def _model_reply(self, model, event, messages):
         for step in range(5):

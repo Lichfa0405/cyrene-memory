@@ -98,5 +98,13 @@ class _Filter:
     on_llm_response = on_llm_request
     on_llm_tool_respond = on_llm_request
 
+    @staticmethod
+    def on_decorating_result():
+        return lambda handler: handler
+
+    @staticmethod
+    def after_message_sent():
+        return lambda handler: handler
+
 
 filter = _Filter()

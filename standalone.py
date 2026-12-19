@@ -82,6 +82,9 @@ class LocalRequestHandler(BaseHTTPRequestHandler):
         if url.path == BRIDGE_PATH:
             self._bridge(method)
             return
+        if method == "POST" and url.path == "/api/pilot/owner":
+            self._pilot_owner()
+            return
         if method == "GET" and url.path in _STATIC_FILES:
             name, content_type = _STATIC_FILES[url.path]
             body = (ROOT / name).read_bytes()
@@ -148,6 +151,32 @@ class LocalRequestHandler(BaseHTTPRequestHandler):
         except Exception:
             LOG.exception("记忆桥接处理失败")
             self._json(500, {"error": "记忆桥接处理失败。"})
+
+    def _pilot_owner(self):
+        token = os.environ.get("PILOT_OWNER_TOKEN", "")
+        if (
+            len(token) < 16
+            or self.headers.get("Sec-Fetch-Site") is not None
+            or not hmac.compare_digest(
+                self.headers.get("Authorization", "").encode("utf-8"),
+                f"Bearer {token}".encode("utf-8"),
+            )
+        ):
+            self._json(403, {"error": "主人操作未获授权。"})
+            return
+        try:
+            payload = self._body(1_000_000)
+            result = self.server.chat.pilot_owner(payload)
+            LOG.info("[pilot_owner] action=%s session=%s result=%s",
+                     payload.get("action"), payload.get("session_id"), result)
+            self._json(200, result)
+        except (ValueError, TypeError):
+            self._json(400, {"error": "主人操作参数无效。"})
+        except KeyError:
+            self._json(404, {"error": "试点未启用。"})
+        except Exception:
+            LOG.exception("主人操作处理失败")
+            self._json(500, {"error": "主人操作处理失败。"})
 
     def _route(self, method, url):
         app = self.server.chat
