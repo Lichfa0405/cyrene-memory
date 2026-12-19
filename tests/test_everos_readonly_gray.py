@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from experiments.everos_adapter.adapter import AdapterConfig
+from experiments.everos_adapter.adapter import AdapterConfig, EverOSAdapter, SourceMap
 import everos_gray
 
 
@@ -49,3 +49,63 @@ def test_observe_is_low_cost_jsonl(tmp_path):
 def test_natural_experience_fallback_is_opt_in():
     assert AdapterConfig().natural_experience_fallback is False
     assert AdapterConfig(natural_experience_fallback=True).natural_experience_fallback is True
+
+
+def test_merge_budget_never_squeezes_original_memory():
+    everos = "EVEROS-" + "甲" * 3000
+    cyrene = "CYRENE-旧记忆-" + "乙" * 1200
+    merged = everos_gray.merge_contexts(everos, cyrene, max_chars=3500)
+    assert len(merged) <= 3500
+    assert "EVEROS-" in merged and "CYRENE-旧记忆-" in merged
+    assert len(merged) > 1000
+
+
+def test_merge_budget_gives_short_original_memory_a_place():
+    everos = "E" * 4000
+    cyrene = "C"  # tiny but unique
+    merged = everos_gray.merge_contexts(everos, cyrene, max_chars=60)
+    assert len(merged) <= 60
+    assert "C" in merged and "E" in merged
+    only_second = everos_gray.merge_contexts("", "SECOND-" + "x" * 200, max_chars=50)
+    assert len(only_second) <= 50 and only_second.startswith("SECOND-")
+
+
+def test_session_routes_compatible_with_umo_gate():
+    umo = "demo-instance:FriendMessage:demo-owner"
+    legacy = "session-owner"
+    assert everos_gray.resolve_route_key((umo,), umo, legacy) == umo
+    assert everos_gray.resolve_route_key(("session-",), umo, legacy) == legacy
+    routes = {umo: ["experience"]}
+    assert everos_gray.resolve_route_key(("other-",), umo, legacy, routes) == umo
+    legacy_routes = {legacy: ["experience"]}
+    assert everos_gray.resolve_route_key(("other-",), umo, legacy, legacy_routes) == legacy
+    other_routes = {"someone-else": ["experience"]}
+    assert everos_gray.resolve_route_key((umo,), umo, legacy, other_routes) == ""
+    assert everos_gray.resolve_route_key((umo,), "webchat:FriendMessage:other", "other") == ""
+    assert everos_gray.resolve_route_key((umo,), "webchat:FriendMessage:other", "other") == ""
+
+
+def test_adapter_writes_field_uses_real_counter(tmp_path):
+    cfg = AdapterConfig(
+        enabled=True, writes_enabled=False, base_url="http://unused",
+        user_id="u", app_id="a", experience_project="p",
+        natural_experience_fallback=True, allowed_prefixes=("demo:",),
+    )
+    ad = EverOSAdapter(cfg, source_map=SourceMap(tmp_path / "map.json"))
+
+    def fake_experience(query):
+        ad.metrics["everos_writes"] += 1
+        return "CTX", ["everos://episode/x"], {"status": 200, "hit_count": 1}
+
+    ad._experience_context = fake_experience
+    result = ad.answer_context("demo:FriendMessage:owner", "普通自然交流")
+    assert result["enabled"] is True and result["route"] == "experience"
+    assert result["writes"] == 1
+
+
+def test_adapter_is_instantiated_only_in_standalone_entry():
+    root = Path(__file__).resolve().parents[1]
+    main_src = (root / "main.py").read_text(encoding="utf-8")
+    standalone_src = (root / "standalone_app.py").read_text(encoding="utf-8")
+    assert "EverOSAdapter(" not in main_src
+    assert standalone_src.count("EverOSAdapter(cfg)") == 1

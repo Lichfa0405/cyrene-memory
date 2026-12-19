@@ -278,15 +278,20 @@ class CyreneMemoryPlugin(Star):
         adapter = getattr(self, "everos_adapter", None)
         if adapter is not None:
             adapter_config = getattr(adapter, "config", None)
+            umo_key = everos_gray.identity_key(event)
+            session_key = event.get_session_id() if hasattr(event, "get_session_id") else ""
             if adapter_config is None:
                 # Legacy synthetic adapters without config keep old session-key and raw context.
-                route_key = event.get_session_id() if hasattr(event, "get_session_id") else ""
+                route_key = session_key
                 route_ok = True
             else:
-                route_key = everos_gray.identity_key(event)
-                route_ok = everos_gray.route_allowed(
-                    getattr(adapter_config, "allowed_prefixes", ()), route_key
+                route_key = everos_gray.resolve_route_key(
+                    getattr(adapter_config, "allowed_prefixes", ()),
+                    umo_key,
+                    session_key,
+                    getattr(adapter_config, "session_routes", None),
                 )
+                route_ok = bool(route_key)
             adapter_query = (getattr(event, "message_str", "") or "").strip()
             if route_ok and adapter.should_handle(route_key):
                 wait_limit = max(0.05, float(getattr(adapter, "query_timeout_seconds", 2.0) or 2.0))
@@ -312,9 +317,10 @@ class CyreneMemoryPlugin(Star):
                     }
                     logger.warning(f"[Cyrene Memory] EverOS 查询失败（{type(e).__name__}），回退原 Cyrene 路径")
                 self.last_everos_result = adapter_result
+                result_writes = max(0, int(adapter_result.get("writes", 0) or 0))
                 if adapter_result.get("enabled"):
                     if adapter_result.get("clarify"):
-                        everos_gray.observe(observe_path, {"umo": route_key, "route": "clarify", "sources": len(adapter_result.get("sources") or []), "writes": 0})
+                        everos_gray.observe(observe_path, {"umo": umo_key, "route": "clarify", "sources": len(adapter_result.get("sources") or []), "writes": result_writes})
                         await self._stop_with_direct_reply(event, adapter_result["clarify"])
                         return
                     if adapter_result.get("context"):
@@ -322,22 +328,22 @@ class CyreneMemoryPlugin(Star):
                             gray_context = (adapter_result.get("context") or "").strip()
                         else:
                             # Leave room for the original Cyrene memory block too.
-                            everos_budget = max(400, int(max_chars * 0.6))
+                            everos_budget = min(max_chars, max(400, int(max_chars * 0.6)))
                             gray_context = everos_gray.prepare_context(
                                 adapter_result["context"], max_chars=everos_budget
                             )
                         if gray_context:
                             req.prompt = gray_context + "\n\n" + req.prompt
                         everos_gray.observe(observe_path, {
-                            "umo": route_key, "route": adapter_result.get("route", "everos"),
+                            "umo": umo_key, "route": adapter_result.get("route", "everos"),
                             "sources": len(adapter_result.get("sources") or []),
-                            "injection_chars": len(gray_context), "writes": 0,
+                            "injection_chars": len(gray_context), "writes": result_writes,
                             "duplicate_sources": max(0, len(adapter_result.get("sources") or []) - len(set(adapter_result.get("sources") or []))),
                         })
                     else:
                         logger.info("[Cyrene Memory] EverOS 无可用内容，继续原 Cyrene 记忆链")
                 if not adapter_result.get("enabled") or not gray_context:
-                    everos_gray.observe(observe_path, {"umo": route_key, "route": adapter_result.get("route", "fallback"), "fallback": adapter_result.get("fallback", ""), "sources": 0, "injection_chars": 0, "writes": 0})
+                    everos_gray.observe(observe_path, {"umo": umo_key, "route": adapter_result.get("route", "fallback"), "fallback": adapter_result.get("fallback", ""), "sources": 0, "injection_chars": 0, "writes": result_writes})
                 # EverOS hit no longer returns: original Cyrene memory still runs within total budget.
         if getattr(self, "remote_memory", None) is not None:
             await self._request_remote_memory(event, req)

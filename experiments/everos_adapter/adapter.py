@@ -574,6 +574,7 @@ class EverOSAdapter:
             self._trace(session, query, out)
             return out
         before = self.metrics["everos_calls"]
+        before_writes = self.metrics["everos_writes"]
         meta: dict[str, Any] = {"source": "none"}
         context = ""
         sources: list[str] = []
@@ -586,7 +587,8 @@ class EverOSAdapter:
             meta = {"source": "clarification_gate", "candidates": candidates, "writes": 0}
             out = {"enabled": True, "route": route, "context": "", "sources": [],
                    "clarify": "你是指哪一项任务？请先确认后再写。", "meta": meta,
-                   "everos_calls": 0, "injection_chars": 0, "writes": 0}
+                   "everos_calls": 0, "injection_chars": 0,
+                   "writes": self.metrics["everos_writes"] - before_writes}
             self._trace(session, query, out)
             return out
         fallback = False
@@ -626,13 +628,15 @@ class EverOSAdapter:
             out = {"enabled": False, "route": "fallback_everos_unavailable", "context": "",
                    "sources": [], "meta": meta, "fallback": "everos_unavailable",
                    "everos_calls": self.metrics["everos_calls"] - before,
-                   "injection_chars": 0, "writes": 0}
+                   "injection_chars": 0,
+                   "writes": self.metrics["everos_writes"] - before_writes}
             self._trace(session, query, out)
             return out
         out = {
             "enabled": True, "route": route, "context": context, "sources": sources,
             "meta": meta, "everos_calls": self.metrics["everos_calls"] - before,
-            "injection_chars": len(context), "writes": 0,
+            "injection_chars": len(context),
+            "writes": self.metrics["everos_writes"] - before_writes,
         }
         self._trace(session, query, out)
         return out

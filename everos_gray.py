@@ -37,6 +37,28 @@ def route_allowed(allowed, key):
     return False
 
 
+def resolve_route_key(allowed, umo_key, session_key="", session_routes=None):
+    """Resolve the adapter route key.
+
+    Explicit session_routes keep their original contract (exact binding wins
+    over prefix allowlists, default deny).  Without session_routes, exact UMO
+    entries match the canonical key; legacy short prefixes match the legacy
+    session id.  Empty result means the caller must not touch the adapter.
+    """
+    routes = session_routes or {}
+    if routes:
+        if umo_key and umo_key in routes:
+            return umo_key
+        if session_key and session_key in routes:
+            return session_key
+        return ""
+    if route_allowed(allowed, umo_key):
+        return umo_key
+    if session_key and route_allowed(allowed, session_key):
+        return session_key
+    return ""
+
+
 def prepare_context(raw, *, max_chars=3500, latest_rule=LATEST_DECISION_RULE):
     """Prepend the latest-decision rule, dedupe repeated lines and cap budget."""
     text = (raw or "").strip()
@@ -77,16 +99,40 @@ def observe(path, record):
 
 
 def merge_contexts(first, second, *, max_chars=3500):
-    """Combine EverOS and Cyrene memory blocks, dedupe exact lines, cap total."""
+    """Combine EverOS and Cyrene blocks, dedupe exact lines, share budget fairly.
+
+    When both sides still have unique content, the second (Cyrene) block keeps
+    at least one third of the total budget (up to its own length), so a long
+    EverOS block can never squeeze the original memory out completely.
+    """
     budget = max(0, int(max_chars))
+    if budget == 0:
+        return ""
     seen = set()
-    kept = []
+    blocks = []
     for block in (first, second):
+        lines = []
         for line in (block or "").splitlines():
             key = line.strip()
             if key and key in seen:
                 continue
             if key:
                 seen.add(key)
-            kept.append(line)
-    return "\n".join(kept).strip()[:budget].rstrip()
+            lines.append(line)
+        blocks.append("\n".join(lines).strip())
+    a, b = blocks
+    if not a:
+        return b[:budget].rstrip()
+    if not b:
+        return a[:budget].rstrip()
+    if len(a) + 1 + len(b) <= budget:
+        return a + "\n" + b
+    if budget == 1:
+        return a[:1]
+    if budget == 2:
+        return (a[:1] + b[:1])[:2]
+    b_keep = min(len(b), max(1, budget // 3))
+    a_keep = min(len(a), max(1, budget - 1 - b_keep))
+    remaining = max(1, budget - a_keep - 1)
+    b_keep = min(len(b), remaining)
+    return (a[:a_keep].rstrip() + "\n" + b[:b_keep].rstrip())[:budget].rstrip()
