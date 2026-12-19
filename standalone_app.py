@@ -195,28 +195,13 @@ class LocalChat:
             _exp = _Path(__file__).resolve().parent / "experiments" / "everos_adapter"
             if str(_exp) not in _sys.path:
                 _sys.path.insert(0, str(_exp))
-            from adapter import AdapterConfig, EverOSAdapter
-            defaults = AdapterConfig()
-            cfg = AdapterConfig(
-                enabled=True,
-                writes_enabled=bool(adapter_settings.get("writes_enabled", False)),
-                allowed_prefixes=tuple(adapter_settings.get("allowed_prefixes") or defaults.allowed_prefixes),
-                base_url=adapter_settings.get("base_url", defaults.base_url),
-                app_id=adapter_settings.get("app_id", defaults.app_id),
-                user_id=adapter_settings.get("user_id", self.actor),
-                cyrene_db=adapter_settings.get("cyrene_db", str(_local_file(data_dir, "cyrene_memory.db"))),
-                workspace_root=adapter_settings.get("workspace_root", defaults.workspace_root),
-                source_map_path=adapter_settings.get("source_map_path", str(data_dir / "everos_source_map.json")),
-                requirement_path=adapter_settings.get("requirement_path", defaults.requirement_path),
-                historical_stats_path=adapter_settings.get("historical_stats_path", defaults.historical_stats_path),
-                task_id=int(adapter_settings.get("task_id", defaults.task_id)),
-                project_scopes=adapter_settings.get("project_scopes") or defaults.project_scopes,
-                experience_project=adapter_settings.get("experience_project", defaults.experience_project),
-                course_aliases=adapter_settings.get("course_aliases") or {},
-                session_routes=adapter_settings.get("session_routes") or {},
-                trace_path=adapter_settings.get("trace_path", ""),
-                query_timeout_seconds=float(adapter_settings.get(
-                    "query_timeout_seconds", defaults.query_timeout_seconds)),
+            from adapter import EverOSAdapter, build_config_from_settings
+            cfg = build_config_from_settings(
+                adapter_settings,
+                actor=self.actor,
+                data_dir=data_dir,
+                cyrene_db=str(_local_file(data_dir, "cyrene_memory.db")),
+                source_map_path=str(data_dir / "everos_source_map.json"),
             )
             self.everos_adapter = EverOSAdapter(cfg)
             self.plugin.everos_adapter = self.everos_adapter

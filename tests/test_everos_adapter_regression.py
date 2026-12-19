@@ -11,7 +11,11 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "experiments" / "everos_adapter"))
 
 import adapter as adapter_mod  # noqa: E402
-from adapter import AdapterConfig, EverOSAdapter  # noqa: E402
+from adapter import (  # noqa: E402
+    AdapterConfig,
+    EverOSAdapter,
+    build_config_from_settings,
+)
 
 
 class FakeClient:
@@ -98,6 +102,31 @@ def _adapter(tmp_path, **kw):
     return ad
 
 
+def test_standalone_settings_env_timeout_and_json_precedence(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVEROS_ADAPTER_TIMEOUT", "1.25")
+    cfg = build_config_from_settings(
+        {"enabled": True, "writes_enabled": False, "base_url": "http://unused"},
+        actor="synthetic-actor",
+        data_dir=tmp_path,
+    )
+    assert cfg.enabled is True
+    assert cfg.writes_enabled is False
+    assert cfg.user_id == "synthetic-actor"
+    assert cfg.query_timeout_seconds == 1.25
+    assert cfg.source_map_path == str(tmp_path / "everos_source_map.json")
+
+    cfg_json = build_config_from_settings(
+        {"enabled": True, "query_timeout_seconds": 0.4},
+        actor="synthetic-actor",
+        data_dir=tmp_path,
+        cyrene_db=tmp_path / "explicit.db",
+        source_map_path=tmp_path / "explicit_map.json",
+    )
+    assert cfg_json.query_timeout_seconds == 0.4
+    assert cfg_json.cyrene_db == str(tmp_path / "explicit.db")
+    assert cfg_json.source_map_path == str(tmp_path / "explicit_map.json")
+
+
 def test_default_off_and_normal_session_zero_calls(tmp_path):
     assert AdapterConfig().enabled is False
     assert AdapterConfig().writes_enabled is False
@@ -143,6 +172,18 @@ def test_same_name_files_in_two_courses_do_not_collide(tmp_path):
     assert r1b["action"] == "reused" and r1b["doc_id"] == r1["doc_id"]
     assert r2b["action"] == "reused" and r2b["doc_id"] == r2["doc_id"]
     assert len(ad.source_map.data["docs"]) == 2
+
+
+def test_adapter_client_timeout_uses_configured_limit(tmp_path):
+    cfg = AdapterConfig(
+        enabled=True,
+        base_url="http://unused",
+        source_map_path=str(tmp_path / "map.json"),
+        query_timeout_seconds=0.75,
+    )
+    ad = EverOSAdapter(cfg)
+    assert ad.query_timeout_seconds == 0.75
+    assert ad.client.timeout == 0.75
 
 
 def test_writes_disabled_skips_document_upload(tmp_path):

@@ -90,6 +90,39 @@ class AdapterConfig:
         return cfg
 
 
+def build_config_from_settings(settings: dict[str, Any] | None, *, actor: str,
+                               data_dir: str | Path, cyrene_db: str | Path | None = None,
+                               source_map_path: str | Path | None = None) -> AdapterConfig:
+    """Build standalone config: explicit JSON values, then env, then defaults."""
+    adapter_settings = settings or {}
+    defaults = AdapterConfig.from_env()
+    data = Path(data_dir)
+    timeout = adapter_settings.get("query_timeout_seconds")
+    if timeout is None:
+        timeout = defaults.query_timeout_seconds
+    return AdapterConfig(
+        enabled=True,
+        writes_enabled=bool(adapter_settings.get("writes_enabled", False)),
+        allowed_prefixes=tuple(adapter_settings.get("allowed_prefixes") or defaults.allowed_prefixes),
+        base_url=adapter_settings.get("base_url", defaults.base_url),
+        app_id=adapter_settings.get("app_id", defaults.app_id),
+        user_id=adapter_settings.get("user_id", actor),
+        cyrene_db=str(cyrene_db) if cyrene_db is not None else str(data / "cyrene_memory.db"),
+        workspace_root=adapter_settings.get("workspace_root", defaults.workspace_root),
+        source_map_path=str(source_map_path) if source_map_path is not None else str(
+            adapter_settings.get("source_map_path", data / "everos_source_map.json")),
+        requirement_path=adapter_settings.get("requirement_path", defaults.requirement_path),
+        historical_stats_path=adapter_settings.get("historical_stats_path", defaults.historical_stats_path),
+        task_id=int(adapter_settings.get("task_id", defaults.task_id)),
+        project_scopes=adapter_settings.get("project_scopes") or defaults.project_scopes,
+        experience_project=adapter_settings.get("experience_project", defaults.experience_project),
+        course_aliases=adapter_settings.get("course_aliases") or {},
+        session_routes=adapter_settings.get("session_routes") or {},
+        trace_path=adapter_settings.get("trace_path", ""),
+        query_timeout_seconds=float(timeout),
+    )
+
+
 class SourceMap:
     """Tiny persistent map: Cyrene source id + hash -> EverOS record id."""
 
