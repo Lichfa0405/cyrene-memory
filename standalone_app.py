@@ -187,6 +187,24 @@ class LocalChat:
         )
         if self.plugin.commitments is None:
             raise RuntimeError("承诺模块启动失败，请检查 Core 安装和本地数据目录。")
+        self.everos_adapter = None
+        adapter_settings = settings.get("everos_adapter") or {}
+        if adapter_settings.get("enabled", False):
+            import sys as _sys
+            from pathlib import Path as _Path
+            _exp = _Path(__file__).resolve().parent / "experiments" / "everos_adapter"
+            if str(_exp) not in _sys.path:
+                _sys.path.insert(0, str(_exp))
+            from adapter import EverOSAdapter, build_config_from_settings
+            cfg = build_config_from_settings(
+                adapter_settings,
+                actor=self.actor,
+                data_dir=data_dir,
+                cyrene_db=str(_local_file(data_dir, "cyrene_memory.db")),
+                source_map_path=str(data_dir / "everos_source_map.json"),
+            )
+            self.everos_adapter = EverOSAdapter(cfg)
+            self.plugin.everos_adapter = self.everos_adapter
         if self.bridge_platform and config.get("core_recall_pilot_enable", False):
             # The existing direct-reply pilot is intentionally limited to one entry.
             if self.plugin.private_pilot is not None:
