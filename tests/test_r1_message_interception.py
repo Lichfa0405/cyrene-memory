@@ -1052,3 +1052,128 @@ def test_task_id_normalizes_title_and_create_new_skips_section_guard(tmp_path):
         assert len(st.get_all_tasks(USER)) == before + 1
     finally:
         run(plugin.terminate())
+
+
+def test_task_id_guard_checks_real_target_and_normal_update_still_works(tmp_path):
+    """按 ID 更新必须对真实目标执行受管项目保护；普通任务仍可正常更新。"""
+    plugin = make_plugin(tmp_path)
+    try:
+        st = plugin.storage
+        st.upsert_task(USER, "受管项目", "active", "进度：受管旧值")
+        st.upsert_task(USER, "普通任务", "active", "进度：普通旧值")
+        tasks = st.get_all_tasks(USER)
+        managed_id = [r["id"] for r in tasks if r["title"] == "受管项目"][0]
+        normal_id = [r["id"] for r in tasks if r["title"] == "普通任务"][0]
+
+        class GuardPilot:
+            def legacy_denied(self, sid, title):
+                return title == "受管项目"
+
+        plugin.pilot = GuardPilot()
+
+        async def write(title, summary, **kw):
+            return "".join([p async for p in plugin.cyrene_update_task(
+                event("写任务"), title=title, summary=summary, **kw)])
+
+        # 传入不同标题试图绕过保护：仍必须按真实目标「受管项目」拒绝，零写入。
+        before = st.get_task_by_id(USER, managed_id)
+        text = run(write("随便写的标题", "进度：绕过尝试", task_id=managed_id))
+        assert "已拒绝" in text
+        after = st.get_task_by_id(USER, managed_id)
+        assert after == before
+
+        # 普通目标按 ID 正常更新。
+        text2 = run(write("普通任务", "进度：普通新值", task_id=normal_id))
+        assert "已更新任务" in text2 and f"#{normal_id}" in text2
+        updated = st.get_task_by_id(USER, normal_id)
+        assert "普通新值" in updated["summary"]
+    finally:
+        run(plugin.terminate())
+
+
+def test_real_remote_memory_to_standalone_prepare_taskbook(tmp_path):
+    """真实 RemoteMemory → 独立服务 astrbot_memory(prepare) 的组合回归：
+    普通任务书不产生错误 direct、不误注入经历，原始消息完整保留。"""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from standalone import LocalChat  # type: ignore
+
+    data_dir = tmp_path / "remote-local"
+    data_dir.mkdir(parents=True)
+    settings = {
+        "owner_user_id": USER,
+        "models": {"default": {"model": "stub", "base_url": "http://127.0.0.1:1/v1"}},
+        "memory_injection": {"enabled": False},
+        "everos_adapter": {
+            "enabled": True,
+            "writes_enabled": False,
+            "natural_experience_fallback": True,
+            "keyword_routing_enabled": False,
+            "allowed_prefixes": ["session-"],
+            "experience_project": "shared-experience",
+        },
+    }
+    (data_dir / "settings.json").write_text(_json.dumps(settings), encoding="utf-8")
+    chat = LocalChat(data_dir, settings)
+    token = "r1remote" + "a" * 40
+    old_token = os.environ.get("CYRENE_ASTRBOT_BRIDGE_TOKEN")
+    os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"] = token
+    server = None
+    try:
+        adapter = chat.everos_adapter
+        assert adapter is not None, "standalone entry must build the adapter"
+        client = FakeClient()
+        client.episodes = [{"id": "ep_remote", "episode": "合成经历：不应出现"}]
+        adapter.client = client
+
+        class BridgeHandler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                if self.path != "/api/v1/astrbot/memory":
+                    self.send_error(404)
+                    return
+                if self.headers.get("Authorization") != "Bearer " + token:
+                    self.send_error(403)
+                    return
+                raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                result = run(chat.astrbot_memory(_json.loads(raw)))
+                data = _json.dumps(result, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BridgeHandler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+
+        plugin = make_plugin(tmp_path)
+        try:
+            plugin.remote_memory = plugin_mod.RemoteMemory({
+                "endpoint": f"http://127.0.0.1:{server.server_port}",
+                "platform_id": "synthetic-instance",
+                "sender_id": USER,
+            })
+            text = MESSAGES["long_brief"]
+            item = event(text)
+            req = types.SimpleNamespace(prompt="ORIGINAL-TASKBOOK")
+            run(plugin.on_llm_request(item, req))
+            assert not item.stopped, "prepare returned an erroneous direct reply"
+            assert item.sent == [], item.sent
+            assert req.prompt == "ORIGINAL-TASKBOOK", req.prompt
+            assert text not in req.prompt or req.prompt == "ORIGINAL-TASKBOOK"
+            assert client.calls == [], "task brief must not trigger experience retrieval"
+        finally:
+            run(plugin.terminate())
+    finally:
+        if server is not None:
+            server.shutdown()
+        run(chat.close())
+        if old_token is None:
+            os.environ.pop("CYRENE_ASTRBOT_BRIDGE_TOKEN", None)
+        else:
+            os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"] = old_token

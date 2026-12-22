@@ -2500,6 +2500,13 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
                 return
             # 按 ID 更新时以目标任务的规范化标题为准，避免提示与库里标题不一致。
             target_title = self.storage.normalize_title(target.get("title")) or title
+            # 受管项目保护必须针对真实目标执行：调用方传入的标题可能与目标不同。
+            if getattr(self, "pilot", None) and self.pilot.legacy_denied(
+                event.get_session_id(), target_title
+            ):
+                logger.info(f"[Cyrene Memory] 旧入口被服务端拒绝（受管项目，按 ID）: {target_title}")
+                yield "已拒绝：该任务受管于项目试点，旧入口不能写入。"
+                return
             existing = target.get("summary")
             if has_sections(existing) and not has_sections(summary):
                 logger.info(f"[Cyrene Memory] Task 写回被拒（无分段标签）: {target_title}")
