@@ -1093,39 +1093,66 @@ def test_task_id_guard_checks_real_target_and_normal_update_still_works(tmp_path
 
 def test_real_remote_memory_to_standalone_prepare_taskbook(tmp_path):
     """真实 RemoteMemory → 独立服务 astrbot_memory(prepare) 的组合回归：
-    普通任务书不产生错误 direct、不误注入经历，原始消息完整保留。"""
+    普通任务书不产生错误 direct、不误注入经历，原始消息完整保留；同一桥接
+    配置下自然经历正控证明检索链路确实可用。"""
     import json as _json
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from standalone import LocalChat  # type: ignore
 
-    data_dir = tmp_path / "remote-local"
-    data_dir.mkdir(parents=True)
-    settings = {
-        "owner_user_id": USER,
-        "models": {"default": {"model": "stub", "base_url": "http://127.0.0.1:1/v1"}},
-        "memory_injection": {"enabled": False},
-        "everos_adapter": {
-            "enabled": True,
-            "writes_enabled": False,
-            "natural_experience_fallback": True,
-            "keyword_routing_enabled": False,
-            "allowed_prefixes": ["session-"],
-            "experience_project": "shared-experience",
-        },
-    }
-    (data_dir / "settings.json").write_text(_json.dumps(settings), encoding="utf-8")
-    chat = LocalChat(data_dir, settings)
     token = "r1remote" + "a" * 40
     old_token = os.environ.get("CYRENE_ASTRBOT_BRIDGE_TOKEN")
-    os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"] = token
+    os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"] = token  # 必须在 LocalChat 之前设置
     server = None
+    chat = None
     try:
+        data_dir = tmp_path / "remote-local"
+        data_dir.mkdir(parents=True)
+        settings = {
+            "owner_user_id": USER,
+            "models": {"default": {"model": "stub", "base_url": "http://127.0.0.1:1/v1"}},
+            "memory": {
+                "livingmemory_compat": {"enabled": False},
+                "memory_injection": {"enabled": False},
+                "embedding": {"enabled": False},
+                "reflection": {"enabled": False},
+                "core_shadow_enable": False,
+                "core_recall_pilot_enable": False,
+            },
+            "astrbot_bridge": {
+                "enabled": True,
+                "platform_id": "synthetic-instance",
+                "sender_id": USER,
+            },
+            "everos_adapter": {
+                "enabled": True,
+                "writes_enabled": False,
+                "natural_experience_fallback": True,
+                "keyword_routing_enabled": False,
+                "allowed_prefixes": ["session-"],
+                "experience_project": "shared-experience",
+            },
+        }
+        (data_dir / "settings.json").write_text(_json.dumps(settings), encoding="utf-8")
+        chat = LocalChat(data_dir, settings)
+        assert chat.bridge_token == token, "bridge token must come from env before LocalChat"
+        assert chat.bridge_platform == "synthetic-instance"
         adapter = chat.everos_adapter
         assert adapter is not None, "standalone entry must build the adapter"
         client = FakeClient()
-        client.episodes = [{"id": "ep_remote", "episode": "合成经历：不应出现"}]
+        client.episodes = [{"id": "ep_remote", "episode": "合成经历：远程正控命中"}]
         adapter.client = client
+        seen_queries = []
+        original_answer = adapter.answer_context
+
+        def spy_answer(session, query):
+            seen_queries.append((session, query))
+            return original_answer(session, query)
+
+        adapter.answer_context = spy_answer
+
+        bridge_requests = []
+        bridge_responses = []
 
         class BridgeHandler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -1139,7 +1166,10 @@ def test_real_remote_memory_to_standalone_prepare_taskbook(tmp_path):
                     self.send_error(403)
                     return
                 raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
-                result = run(chat.astrbot_memory(_json.loads(raw)))
+                payload = _json.loads(raw)
+                bridge_requests.append(payload)
+                result = run(chat.astrbot_memory(payload))
+                bridge_responses.append(result)
                 data = _json.dumps(result, ensure_ascii=False).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1158,21 +1188,47 @@ def test_real_remote_memory_to_standalone_prepare_taskbook(tmp_path):
                 "platform_id": "synthetic-instance",
                 "sender_id": USER,
             })
+
+            # 1) 普通任务书：HTTP 成功、prepare 实际执行、适配器实际收到原文。
             text = MESSAGES["long_brief"]
             item = event(text)
             req = types.SimpleNamespace(prompt="ORIGINAL-TASKBOOK")
             run(plugin.on_llm_request(item, req))
+            assert len(bridge_requests) == 1, bridge_requests
+            assert bridge_requests[0]["action"] == "prepare"
+            assert bridge_requests[0]["text"] == text
+            assert len(bridge_responses) == 1
+            assert bridge_responses[0].get("direct") is None, bridge_responses[0]
+            assert "prefix" in bridge_responses[0]
+            assert seen_queries and seen_queries[-1][1] == text, seen_queries
             assert not item.stopped, "prepare returned an erroneous direct reply"
             assert item.sent == [], item.sent
             assert req.prompt == "ORIGINAL-TASKBOOK", req.prompt
-            assert text not in req.prompt or req.prompt == "ORIGINAL-TASKBOOK"
             assert client.calls == [], "task brief must not trigger experience retrieval"
+
+            # 2) 自然经历正控：同一桥接配置下检索确实发生并注入上下文。
+            exp_text = "上次那个类似的情况后来怎么着来着？"
+            item2 = event(exp_text)
+            req2 = types.SimpleNamespace(prompt="ORIGINAL-EXPERIENCE")
+            run(plugin.on_llm_request(item2, req2))
+            assert len(bridge_requests) == 2
+            assert bridge_requests[1]["action"] == "prepare"
+            assert bridge_requests[1]["text"] == exp_text
+            assert len(bridge_responses) == 2
+            assert bridge_responses[1].get("direct") is None
+            assert "合成经历：远程正控命中" in bridge_responses[1].get("prefix", "")
+            assert [p for _, p, _ in client.calls].count("/api/v2/memory/search") == 1
+            assert seen_queries[-1][1] == exp_text
+            assert not item2.stopped and item2.sent == []
+            assert "合成经历：远程正控命中" in req2.prompt
+            assert "ORIGINAL-EXPERIENCE" in req2.prompt
         finally:
             run(plugin.terminate())
     finally:
         if server is not None:
             server.shutdown()
-        run(chat.close())
+        if chat is not None:
+            run(chat.close())
         if old_token is None:
             os.environ.pop("CYRENE_ASTRBOT_BRIDGE_TOKEN", None)
         else:
