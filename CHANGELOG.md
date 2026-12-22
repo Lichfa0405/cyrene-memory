@@ -3,6 +3,15 @@
 规则：每次改动插件代码都递增 metadata.yaml 的 version，并在本文件顶部追加一条。
 任何 CREATE / ALTER / 索引变更还要同步递增 storage.py 的 SCHEMA_VERSION。
 
+## v2.3.11 — 2026-12-22
+R1 返工（PR #17 评审五项整改，基于 31dba3a 继续）：
+1. 残留关键词误召回清理：技术词（重复/去重/sha256/像素指纹/照片/示例案例/示例经历）不再触发经历检索（keyword_routing 开/关均不触发）；任务书、代码块、引用材料、指令型消息、明确跳过在 natural_experience_fallback 开启时也跳过经历兜底（按内容结构判定，不靠长度阈值）；自然经历交流正控保留。
+2. 任务写入歧义判断修正：完全匹配先于近似候选截断确定；标题空格规范化（折叠连续空白）贯穿匹配、落库与提示；`cyrene_update_task` 新增可选 `task_id`（按 ID 精确更新并校验归属）与 `create_new`（用户确认后明确新建，不被同一段歧义逻辑无限拒绝）；「C++ 复习」与「C 语言复习」不再误判歧义；受管项目拒绝与分段写回保护保留。
+3. 课程绑定回退修正：`course_aliases` 绑定缺 `project_id` 或 `requirement_path` 时拒绝检索（`course_binding_incomplete` + 缺失字段原因），零 API 调用、零文件读取，绝不回退默认项目/默认文件；唯一完整绑定正控保留。
+4. 真实组合回归：真实 `EverOSAdapter` + standalone `LocalChat` prepare 路径 + 模型替身，断言模型调用次数、检索调用目标、注入内容与任务库差异。
+5. 测试环境：同源码 Core wheel 环境下基线 `fa3948d` 与候选失败集合逐条一致；standalone 测试子进程保留 PYTHONPATH；`_tool_spec` 支持 bool 参数。
+无 schema 变更（SCHEMA_VERSION 保持 2）。
+
 ## v2.3.10 — 2026-12-22
 R1 整改（Issue #16）：只读 EverOS 检索不再拦截消息：
 1. 新增 `everos_adapter.keyword_routing_enabled`（默认关闭），公开配置构造入口真实读取；关闭时全文关键词路由不再把普通任务书误判为课程资料或歧义写入。

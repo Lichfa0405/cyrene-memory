@@ -17,7 +17,10 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(classify_query("课程要求是什么？"), "none")
         self.assertEqual(classify_query("课程现在做到哪？"), "none")
         self.assertEqual(classify_query("以前旧统计表怎么写的？"), "none")
-        self.assertEqual(classify_query("示例案例重复照片怎么处理的？"), "experience")
+        self.assertEqual(classify_query("上次那个类似的情况后来怎么着来着？"), "experience")
+        # R1 rework: technical/material words never route to experience.
+        self.assertEqual(classify_query("检查项目中重复的依赖，并计算安装包 SHA256"), "none")
+        self.assertEqual(classify_query("示例案例照片怎么处理？"), "none")
         self.assertEqual(classify_query("帮我把示例任务进度更新一下"), "ambiguous_update")
         self.assertEqual(classify_query("今天有点累，想吃点热的"), "none")
 
@@ -36,6 +39,11 @@ class RoutingTests(unittest.TestCase):
         )
         self.assertEqual(
             classify_query("今天有点累，想吃点热的", keyword_routing=True), "none"
+        )
+        # R1 rework: even with keyword routing ON, technical words stay "none".
+        self.assertEqual(
+            classify_query("检查项目中重复的依赖，并计算安装包 SHA256", keyword_routing=True),
+            "none",
         )
 
     def test_default_off_and_session_allowlist(self):

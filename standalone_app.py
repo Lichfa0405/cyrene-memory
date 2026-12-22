@@ -28,7 +28,7 @@ from .standalone_model import ChatModel, ModelError
 from .storage import CyreneStorage
 
 _SESSION = re.compile(r"[a-f0-9]{32}")
-_TOOL_TYPES = {str: "string", int: "integer", float: "number"}
+_TOOL_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 
 class LocalContext(Context):

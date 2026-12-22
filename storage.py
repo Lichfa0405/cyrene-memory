@@ -3,6 +3,7 @@ import os
 import time
 import sqlite3
 import difflib
+import unicodedata
 
 try:
     from astrbot.api import logger
@@ -823,35 +824,105 @@ class CyreneStorage:
             conn.close()
 
     # ---------- Tasks (状态机) ----------
-    def upsert_task(self, user_id: str, title: str, status: str = "active", summary: str = ""):
+    @staticmethod
+    def normalize_title(title: str | None) -> str:
+        """任务标题的规范化（R1 返工 / Issue #16）。
+
+        折叠连续空白并去首尾空格；匹配、落库、提示全部使用同一规范化结果，
+        保证「提示里看到的标题」与「库里写入的标题」完全一致。
+        """
+        return re.sub(r"\s+", " ", title or "").strip()
+
+    def upsert_task(self, user_id: str, title: str, status: str = "active", summary: str = "",
+                    *, task_id: int | None = None, create: bool = False):
+        """写入任务（R1 返工 / Issue #16）。
+
+        - task_id 给出时按 ID 精确更新（调用方已校验归属），不做同名合并；
+        - create=True 表示「明确新建」：总是插入新行，即使已有同名/相近任务，
+          也不被同一段歧义逻辑反复拒绝；
+        - 默认（更新语义）：按规范化标题找同名未完成任务合并摘要，没有则新建。
+        """
         now = time.time()
+        title = self.normalize_title(title)
         conn = self._conn()
         try:
-            # 检查是否存在同名且未完成的任务
-            row = conn.execute("SELECT id, summary FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'", (user_id, title)).fetchone()
-            if row:
-                merged = merge_summary(row["summary"] or "", summary or "")
+            if task_id is not None:
+                cur = conn.execute(
+                    "SELECT id, summary FROM tasks WHERE id = ? AND user_id = ?",
+                    (task_id, user_id),
+                ).fetchone()
+                if cur is None:
+                    raise KeyError(f"task {task_id} not found for user")
+                merged = merge_summary(cur["summary"] or "", summary or "")
                 conn.execute(
-                    "UPDATE tasks SET status = ?, summary = ?, updated_at = ? WHERE id = ?",
-                    (status, merged, now, row["id"])
+                    "UPDATE tasks SET title = ?, status = ?, summary = ?, updated_at = ? WHERE id = ?",
+                    (title, status, merged, now, task_id)
                 )
-            else:
+            elif create:
                 conn.execute(
                     "INSERT INTO tasks (user_id, title, status, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                     (user_id, title, status, summary, now, now)
                 )
+            else:
+                # 检查是否存在同名且未完成的任务（规范化标题精确匹配）
+                row = conn.execute(
+                    "SELECT id, summary FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'",
+                    (user_id, title)).fetchone()
+                if row is None:
+                    # 兼容历史未规范化标题：按规范化后相等再找一次。
+                    for cand in conn.execute(
+                        "SELECT id, title, summary FROM tasks WHERE user_id = ? AND status != 'done'",
+                        (user_id,),
+                    ).fetchall():
+                        if self.normalize_title(cand["title"]) == title:
+                            row = cand
+                            break
+                if row:
+                    merged = merge_summary(row["summary"] or "", summary or "")
+                    conn.execute(
+                        "UPDATE tasks SET status = ?, summary = ?, updated_at = ? WHERE id = ?",
+                        (status, merged, now, row["id"])
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO tasks (user_id, title, status, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (user_id, title, status, summary, now, now)
+                    )
             conn.commit()
         finally:
             conn.close()
 
+    def get_task_by_id(self, user_id: str, task_id: int):
+        """按 ID 取任务（任意状态），校验归属；不存在返回 None。"""
+        conn = self._conn()
+        try:
+            row = conn.execute(
+                "SELECT id, title, status, summary, updated_at FROM tasks WHERE id = ? AND user_id = ?",
+                (task_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
     def get_task_summary(self, user_id: str, title: str):
-        """取同名未完成任务的当前摘要，没有则返回 None。"""
+        """取同名未完成任务的当前摘要，没有则返回 None。
+
+        按规范化标题匹配（R1 返工 / Issue #16）。
+        """
+        title = self.normalize_title(title)
         conn = self._conn()
         try:
             row = conn.execute(
                 "SELECT summary FROM tasks WHERE user_id = ? AND title = ? AND status != 'done'",
                 (user_id, title),
             ).fetchone()
+            if row is None:
+                for cand in conn.execute(
+                    "SELECT title, summary FROM tasks WHERE user_id = ? AND status != 'done'",
+                    (user_id,),
+                ).fetchall():
+                    if self.normalize_title(cand["title"]) == title:
+                        return cand["summary"]
             return row["summary"] if row else None
         finally:
             conn.close()
@@ -882,26 +953,38 @@ class CyreneStorage:
         """同用户下与标题相近的未完成任务，供写前对象确认使用。
 
         只做字符级近似（双向包含 + 字符重合度），不做任何猜测性合并。
+
+        R1 返工 / Issue #16：
+        - 完全匹配（规范化后相等）永远排在最前，不受 limit 截断影响；
+        - 近似（包含/重合度）只在同分时按更新时间排序；
+        - 「C++ 复习」与「C 语言复习」这类字符重合但语言不同的标题不再误判：
+          双向包含要求较短标题至少 2 个字符，difflib 重合度阈值收紧到 0.75。
         """
-        needle = (title or "").strip()
+        needle = self.normalize_title(title)
         if not needle:
             return []
         rows = self.get_all_tasks(user_id)
+        exact: list[dict] = []
         scored: list[tuple[float, dict]] = []
         for row in rows:
             if row.get("status") == "done":
                 continue
-            cand = (row.get("title") or "").strip()
+            cand = self.normalize_title(row.get("title"))
             if not cand:
                 continue
-            if needle in cand or cand in needle:
+            if needle == cand:
+                exact.append(row)
+                continue
+            shorter, longer = (needle, cand) if len(needle) <= len(cand) else (cand, needle)
+            if len(shorter) >= 2 and (shorter in longer):
                 scored.append((1.0, row))
                 continue
             ratio = difflib.SequenceMatcher(None, needle, cand).ratio()
-            if ratio >= 0.6:
+            if ratio >= 0.75:
                 scored.append((ratio, row))
         scored.sort(key=lambda item: (-item[0], item[1].get("updated_at") or 0))
-        return [row for _, row in scored[:limit]]
+        # 完全匹配先于近似候选截断（不能被 limit 截掉）。
+        return exact + [row for _, row in scored[:limit]]
 
     # ---------- Embeddings ----------
     def save_embedding(self, record_id: int, record_type: str, vector_bytes: bytes):

@@ -380,7 +380,7 @@ def test_session_route_binding_is_per_session_and_default_deny(tmp_path):
 
     seen = ad.client.calls
     course_cross = ad.answer_context(
-        session_course, "示例案例最后怎么处理的？"
+        session_course, "上次那个类似的情况后来怎么着来着？"
     )
     assert course_cross["enabled"] is False
     assert course_cross["reason"] == "route_not_allowed"
@@ -391,7 +391,7 @@ def test_session_route_binding_is_per_session_and_default_deny(tmp_path):
     assert ad.client.calls == seen
 
     experience_ok = ad.answer_context(
-        session_experience, "示例案例最后怎么处理的？"
+        session_experience, "上次那个类似的情况后来怎么着来着？"
     )
     assert experience_ok["enabled"] is True
     assert experience_ok["route"] == "experience"
@@ -411,7 +411,7 @@ def test_session_route_binding_is_per_session_and_default_deny(tmp_path):
 
     # Other sessions never enter the adapter, even with a shared prefix.
     assert ad.should_handle(session_other) is False
-    for query in ("课程「课程甲」的课程要求是什么？", "示例案例最后怎么处理的？"):
+    for query in ("课程「课程甲」的课程要求是什么？", "上次那个类似的情况后来怎么着来着？"):
         result = ad.answer_context(session_other, query)
         assert result["enabled"] is False
         assert result["everos_calls"] == 0 and result["writes"] == 0
@@ -443,7 +443,7 @@ def test_fallback_when_everos_unavailable(tmp_path):
 
     ad.client.fail_paths = {"/api/v2/memory/search": 503}
     experience_result = ad.answer_context(
-        "everos-test-b", "示例案例最后怎么处理的？"
+        "everos-test-b", "上次那个类似的情况后来怎么着来着？"
     )
     assert experience_result["enabled"] is False
     assert experience_result["route"] == "fallback_everos_unavailable"
