@@ -161,7 +161,9 @@ def run_local(data_dir, config):
         str(config),
     ]
     env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
+    # Keep PYTHONPATH when the caller supplies one: the Core wheel used for
+    # local testing (cyrene_mind) lives outside site-packages, and the child
+    # process must see the same environment as the parent.
     with subprocess.Popen(
         args,
         cwd=data_dir.parent,

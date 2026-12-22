@@ -62,6 +62,11 @@ class AdapterConfig:
     max_injection_chars: int = 3500
     natural_experience_fallback: bool = False
     query_timeout_seconds: float = 2.0
+    # Experimental full-text keyword routing.  Default OFF: keyword routing on
+    # the whole message misfires on ordinary task briefs (Issue #16).  When
+    # disabled, free-form messages stay "none" and only explicit experience
+    # intent still reaches the experience route.
+    keyword_routing_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "AdapterConfig":
@@ -131,6 +136,7 @@ def build_config_from_settings(settings: dict[str, Any] | None, *, actor: str,
         max_injection_chars=int(adapter_settings.get("max_injection_chars", defaults.max_injection_chars)),
         natural_experience_fallback=bool(adapter_settings.get("natural_experience_fallback", defaults.natural_experience_fallback)),
         query_timeout_seconds=float(timeout),
+        keyword_routing_enabled=bool(adapter_settings.get("keyword_routing_enabled", defaults.keyword_routing_enabled)),
     )
 
 
@@ -185,25 +191,156 @@ class SourceMap:
         self._save()
 
 
-def classify_query(query: str) -> str:
-    q = (query or "").strip()
-    if not q:
-        return "none"
-    # Explicit ambiguous task write: must clarify before any DB write.
-    if (
-        re.search(r"(更新|改|写|修改).*(课程|任务|进度)", q)
-        or re.search(r"(课程|任务|进度).*(更新|改|写|修改)", q)
-    ) and not re.search(r"(现在|当前|做到哪|多少|是什么|哪些|原题|要求)", q):
-        return "ambiguous_update"
+def _keyword_route(query: str) -> str:
+    """Experimental full-text keyword routing (opt-in via config flag).
+
+    Technical/material words (示例案例/示例经历/照片/重复/去重/sha256/像素指纹)
+    are removed from the experience keyword set (R1 rework / Issue #16): they
+    fire on ordinary technical task briefs such as 「检查项目中重复的依赖，并
+    计算安装包 SHA256」 and must never pull in experience retrieval.
+    """
+    q = query or ""
     if re.search(r"(原题|要求|通知|模拟考试|00_要求|oral\s*report|展示要求|课程要求)", q, re.I):
         return "course_requirement"
     if re.search(r"(现在做到哪|现在进度|当前进度|进展|做到哪|还差什么|还剩什么)", q):
         return "current_progress"
     if re.search(r"(历史|旧统计|过去|以前|上次.*统计|旧表|旧状态)", q):
         return "historical_stats"
-    if re.search(r"(示例案例|示例经历|照片|重复|去重|sha256|像素指纹)", q, re.I):
-        return "experience"
     return "none"
+
+
+# Explicit experience-recall intent only (R1 rework: bare technical/material
+# words such as 重复/去重/sha256/像素指纹/照片 no longer count; they fire on
+# ordinary technical briefs and must never trigger experience retrieval).
+# 示例案例/示例经历 still count when the message is phrased as a recall
+# question (示例案例怎么处理的？), not as a bare material reference.
+_EXPLICIT_EXPERIENCE_RE = re.compile(
+    r"((上次|上个|前阵子|之前|从前|曾经).{0,12}(情况|例子|案例|经历|事|类似|碰过|遇到|处理|发生|做过|见过)"
+    r"|(以后|后来|之后).{0,8}(怎么|如何|结果|怎样|咋样)"
+    r"|(回忆|想起).{0,6}(一下|起)?.{0,10}(那|类似|之前|上次|示例)"
+    r"|(经历|往事|那次).{0,8}(怎么|如何|怎样|还记得|记得)"
+    r"|示例(案例|经历)(怎么|如何|咋样|怎样|后来|还记得)"
+    r")"
+)
+
+# Explicit "do not retrieve" requests.  These must never be pulled back into
+# natural-experience fallback or any other retrieval route.
+_SKIP_RETRIEVAL_RE = re.compile(
+    r"(不用|不要|无需|不需要|别)(查|检索|搜索|回忆|翻|找).{0,8}(记忆|经历|资料|知识库|课程|任务库|历史)"
+)
+
+# Material/task-bound messages: a task brief, an explicit skip, a code block,
+# or quoted reference material.  These must skip the experience fallback even
+# when natural_experience_fallback is on (R1 rework / Issue #16).  This is a
+# content-structure check, not a message-length heuristic.
+_CODE_BLOCK_RE = re.compile(r"(```|~~~|`[^`\n]+`|(?:^|\n)\s{4}\S)")
+_QUOTED_MATERIAL_RE = re.compile(r"[「」『』“”\"]")
+_TASK_MATERIAL_RE = re.compile(
+    r"(任务书|需求文档|验收要求|提交评审|附件|引用(原文|材料|如下|一段)|按如下要求|"
+    r"要求如下|资料如下|原文如下|请基于这段|不要检索|不用检索|无需检索)"
+)
+
+# Technical task briefs (e.g. 「检查项目中重复的依赖，并计算安装包 SHA256」) are
+# material, not experience recall.  The word list lives here; it never feeds
+# the retrieval routes above.
+_TECH_MATERIAL_RE = re.compile(
+    r"(sha\s*-?\s*256|sha1|md5|哈希|hash|像素指纹|去重|重复(的)?(依赖|文件|图片|数据|记录|包)|"
+    r"(依赖|文件|图片|数据|记录|包).{0,4}重复|查重|指纹|校验和|checksum|"
+    r"(照片|图片|相册).{0,12}(重复|去重|查重|指纹|哈希)|"
+    r"(重复|去重|查重).{0,12}(照片|图片|相册)|"
+    r"代码|脚本|配置|模块|函数|接口|依赖|安装包|日志|数据库|仓库|报错|编译|构建|commit|git|"
+    r"(检查|扫描|核对|统计|清理|计算).{0,12}(依赖|脚本|配置|文件|代码|目录|日志|数据库))"
+)
+
+# Bare technical/material tokens must not pull an otherwise unclassified
+# message into natural-experience fallback.  Kept separate from the stronger
+# material regex so an explicit natural recall sentence (e.g. 「示例案例怎么
+# 处理的？」) can still be recognized as experience intent.
+_BARE_TECH_WORD_RE = re.compile(
+    r"(照片|图片|去重|重复|sha\s*-?\s*256|sha1|md5|像素指纹|示例案例|示例经历|校验和|checksum)",
+    re.I,
+)
+
+# Directive/instruction messages (「帮我把这段说明整理成三条要点」): the user is
+# asking for work to be done on supplied material, not recalling a shared
+# experience.  These also skip the natural-experience fallback (R1 rework).
+_DIRECTIVE_RE = re.compile(
+    r"((帮我|请|麻烦|能不能|可否|可以|你来|先|再).{0,8}"
+    r"(整理|列出|列举|写出|写一个|生成|总结|归纳|翻译|改写|重写|排版|格式化|"
+    r"检查|计算|统计|分析|排查|配置|部署|构建|修复|优化|对比|汇总|提炼|缩写|扩写)"
+    r"|把.{1,20}(整理|列|写|改|译|排版|格式化|归纳|总结|成|为|出来|好|掉)"
+    r"|(整理|列出|总结|归纳|翻译|检查|计算|统计|分析|排查|配置|部署|构建|修复).{0,10}(一下|出来|好|成))"
+)
+
+
+def _is_instruction_message(query: str) -> bool:
+    """True for directive/instruction messages that are not experience recall."""
+    return bool(_DIRECTIVE_RE.search(query or ""))
+
+
+# Course queries (「课程甲的要求是什么？」): a course question must be answered
+# through the course-binding gate, never through experience fallback.  When no
+# explicit binding is present the gate refuses; it must not be pulled back into
+# experience retrieval (R1 rework / Issue #16).
+_COURSE_QUERY_RE = re.compile(
+    r"(课程|课程要求|课程资料|课程作业|课程安排|syllabus|course)"
+)
+
+
+def _is_course_query(query: str) -> bool:
+    return bool(_COURSE_QUERY_RE.search(query or ""))
+
+
+def classify_query(query: str, *, keyword_routing: bool = False) -> str:
+    """Route a query for the read-only adapter.
+
+    With keyword_routing=False (the default) only two things fire:
+    - ambiguous_update: an explicit task/course/progress write whose target is
+      unclear; the real write entry must confirm before writing.
+    - experience: an explicit experience-recall intent (natural language about
+      a past similar situation).
+    Everything else stays "none", so ordinary task briefs that merely mention
+    要求/修改/任务 no longer pull in course material or get intercepted
+    (Issue #16).  Technical words (重复/去重/sha256/照片/像素指纹/示例案例/
+    示例经历) never route to experience any more, even with keyword_routing
+    enabled.  keyword_routing=True restores the other experimental full-text
+    keyword routes for isolated drills.
+    """
+    q = (query or "").strip()
+    if not q:
+        return "none"
+    if (
+        re.search(r"(更新|改|写|修改).*(课程|任务|进度)", q)
+        or re.search(r"(课程|任务|进度).*(更新|改|写|修改)", q)
+    ) and not re.search(r"(现在|当前|做到哪|多少|是什么|哪些|原题|要求)", q):
+        return "ambiguous_update"
+    if _EXPLICIT_EXPERIENCE_RE.search(q):
+        # Explicit experience intent outranks the experimental keyword routes.
+        return "experience"
+    if keyword_routing:
+        return _keyword_route(q)
+    return "none"
+
+
+def _explicit_skip_retrieval(query: str) -> bool:
+    return bool(_SKIP_RETRIEVAL_RE.search(query or ""))
+
+
+def _is_material_message(query: str) -> bool:
+    """True for task briefs / explicit skips / code blocks / quoted material.
+
+    Such messages must never be pulled into the natural-experience fallback,
+    regardless of message length (R1 rework / Issue #16).
+    """
+    q = query or ""
+    return bool(
+        _CODE_BLOCK_RE.search(q)
+        or _QUOTED_MATERIAL_RE.search(q)
+        or _TASK_MATERIAL_RE.search(q)
+        or _TECH_MATERIAL_RE.search(q)
+        or _BARE_TECH_WORD_RE.search(q)
+        or _explicit_skip_retrieval(q)
+    )
 
 
 class EverOSClient:
@@ -488,11 +625,14 @@ class EverOSAdapter:
                 f"摘要：{row['summary']}")
         return text, [f"cyrene://tasks/{row['id']}"], {"task_id": row["id"], "source": "cyrene_tasks"}
 
-    def _match_course_alias(self, query: str) -> tuple[str, dict[str, Any]] | None:
-        for name, alias in (self.config.course_aliases or {}).items():
-            if name and name in query:
-                return name, dict(alias)
-        return None
+    def _match_course_alias(self, query: str) -> list[tuple[str, dict[str, Any]]]:
+        """All explicitly bound course aliases appearing in the query."""
+        matches = [
+            (name, dict(alias))
+            for name, alias in (self.config.course_aliases or {}).items()
+            if name and name in query
+        ]
+        return matches
 
     def _knowledge_context(self, source_type: str, query: str,
                            project_override: str | None = None) -> tuple[str, list[str], dict[str, Any]]:
@@ -563,8 +703,49 @@ class EverOSAdapter:
         if not self.should_handle(session):
             return {"enabled": False, "route": "disabled", "context": "", "sources": [],
                     "everos_calls": 0, "injection_chars": 0, "writes": 0}
-        route = classify_query(query)
-        if route == "none" and self.config.natural_experience_fallback:
+        skip_retrieval = _explicit_skip_retrieval(query)
+        if skip_retrieval:
+            # 明确跳过检索：不查经历、不查知识库、不捞回 fallback，原样放行。
+            out = {"enabled": False, "route": "skipped", "reason": "explicit_skip_retrieval",
+                   "context": "", "sources": [],
+                   "everos_calls": 0, "injection_chars": 0, "writes": 0}
+            self._trace(session, query, out)
+            return out
+        route = classify_query(
+            query, keyword_routing=bool(self.config.keyword_routing_enabled)
+        )
+        # 明确任务书/代码/技术材料/指令不因回忆措辞进入经历检索（即使命中
+        # 了较宽泛的「之前…处理」句式，也只按材料放行）。
+        if route == "experience" and (
+            _CODE_BLOCK_RE.search(query or "")
+            or _QUOTED_MATERIAL_RE.search(query or "")
+            or _TASK_MATERIAL_RE.search(query or "")
+            or _TECH_MATERIAL_RE.search(query or "")
+            or _is_instruction_message(query)
+        ):
+            route = "none"
+        # When explicit course bindings are configured, a course question is
+        # answered through the course-binding gate only (route
+        # course_requirement above, or refusal); it must never be pulled into
+        # experience fallback.  Unbound course messages stay at route "none"
+        # instead of retrieving experiences.  With no bindings configured the
+        # gate does not apply (R1 rework / Issue #16).
+        course_intent = bool(
+            self.config.course_aliases
+            and _COURSE_QUERY_RE.search(query or "")
+        )
+        if (
+            route == "none"
+            and self.config.natural_experience_fallback
+            and not _is_material_message(query)
+            and not _is_instruction_message(query)
+            and not course_intent
+        ):
+            # Trial of natural experience recall is limited to the experience
+            # route.  Explicit skip requests and material messages (task
+            # briefs, code blocks, quoted reference material) must never be
+            # pulled back in — decided by content structure, not by length
+            # (R1 rework / Issue #16).
             route = "experience"
         bound_routes = self._bound_routes(session)
         if bound_routes is not None and route not in bound_routes:
@@ -579,14 +760,14 @@ class EverOSAdapter:
         context = ""
         sources: list[str] = []
         if route == "ambiguous_update":
-            conn = sqlite3.connect(f"file:{self.config.cyrene_db}?mode=ro", uri=True)
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute("SELECT id,title FROM tasks WHERE id IN (2,1) ORDER BY id").fetchall()
-            conn.close()
-            candidates = [{"id": r["id"], "title": r["title"]} for r in rows]
-            meta = {"source": "clarification_gate", "candidates": candidates, "writes": 0}
+            # Read-only adapter: never block or terminate the conversation and
+            # never guess a write target.  Ambiguous task writes must be
+            # confirmed by the real write entry (cyrene_update_task) before any
+            # DB write; this path only offers optional read context.  No fixed
+            # task ids are queried any more (Issue #16).
+            meta = {"source": "ambiguous_update_gate", "writes": 0}
             out = {"enabled": True, "route": route, "context": "", "sources": [],
-                   "clarify": "你是指哪一项任务？请先确认后再写。", "meta": meta,
+                   "meta": meta, "clarify_ignored": True,
                    "everos_calls": 0, "injection_chars": 0,
                    "writes": self.metrics["everos_writes"] - before_writes}
             self._trace(session, query, out)
@@ -600,25 +781,71 @@ class EverOSAdapter:
             meta["source"] = "everos_knowledge:historical_stats"
             fallback = meta.get("status") in (-1, 500, 502, 503, 504)
         elif route == "course_requirement":
-            alias = self._match_course_alias(query)
-            project = alias[1].get("project_id") if alias else None
+            aliases = self._match_course_alias(query)
+            if len(aliases) != 1:
+                # 课程检索需要明确的课程绑定且唯一对象：没有命中别名（0 个，
+                # 含「要求」等关键词但无课程绑定的普通消息）或命中多个课程时，
+                # 绝不按默认项目猜测检索（Issue #16）。
+                meta = {
+                    "source": "course_gate",
+                    "reason": "course_binding_missing" if not aliases else "course_binding_ambiguous",
+                    "matched_courses": [name for name, _ in aliases],
+                    "writes": 0,
+                }
+                out = {"enabled": False, "route": "course_binding_required",
+                       "reason": meta["reason"], "context": "", "sources": [],
+                       "meta": meta,
+                       "everos_calls": self.metrics["everos_calls"] - before,
+                       "injection_chars": 0,
+                       "writes": self.metrics["everos_writes"] - before_writes}
+                self._trace(session, query, out)
+                return out
+            name, info = aliases[0]
+            project = str(info.get("project_id") or "").strip()
+            req_path = str(info.get("requirement_path") or "").strip()
+            if not project or not req_path:
+                # R1 rework: a course binding must carry BOTH project_id and
+                # requirement_path.  A partial binding refuses retrieval with
+                # an explicit reason and never silently falls back to the
+                # default project or default file — zero API calls, zero file
+                # reads (Issue #16).
+                missing = [
+                    field for field, value in
+                    (("project_id", project), ("requirement_path", req_path))
+                    if not value
+                ]
+                meta = {
+                    "source": "course_gate",
+                    "reason": "course_binding_incomplete",
+                    "missing_fields": missing,
+                    "alias": name,
+                    "writes": 0,
+                }
+                out = {"enabled": False, "route": "course_binding_required",
+                       "reason": "course_binding_incomplete",
+                       "missing_fields": missing,
+                       "context": "", "sources": [], "meta": meta,
+                       "everos_calls": self.metrics["everos_calls"] - before,
+                       "injection_chars": 0,
+                       "writes": self.metrics["everos_writes"] - before_writes}
+                self._trace(session, query, out)
+                return out
             context, sources, meta = self._knowledge_context("course_requirement", query, project_override=project)
             meta["source"] = "everos_knowledge:course_requirement"
-            if alias:
-                name, info = alias
-                course_id = info.get("course_id", "")
-                req_path = info.get("requirement_path") or self.config.requirement_path
-                p = Path(req_path) if req_path else None
-                if p and p.is_file():
-                    raw = p.read_text(encoding="utf-8")[:4500]
-                    header = (f"课程定位：{name} → course_id={course_id}；以下资料只来自该课程的 00_要求 原文。"
-                              "文件没有写到的课程名或具体要求，按未知处理，回答目前无法确认。")
-                    context = header + "\n\n文件原文（00_要求）：\n" + raw + (
-                        "\n\nEverOS 主题命中：\n" + context if context else "")
-                    sources = [f"cyrene://course/{course_id}/00_要求"] + sources
-                    meta["course_id"] = course_id
-                    meta["alias"] = name
-                    fallback = False
+            course_id = info.get("course_id", "")
+            # req_path is already validated above; never fall back to the
+            # config default requirement file (R1 rework / Issue #16).
+            p = Path(req_path)
+            if p.is_file():
+                raw = p.read_text(encoding="utf-8")[:4500]
+                header = (f"课程定位：{name} → course_id={course_id}；以下资料只来自该课程的 00_要求 原文。"
+                          "文件没有写到的课程名或具体要求，按未知处理，回答目前无法确认。")
+                context = header + "\n\n文件原文（00_要求）：\n" + raw + (
+                    "\n\nEverOS 主题命中：\n" + context if context else "")
+                sources = [f"cyrene://course/{course_id}/00_要求"] + sources
+                meta["course_id"] = course_id
+                meta["alias"] = name
+                fallback = False
             fallback = fallback or meta.get("status") in (-1, 500, 502, 503, 504)
         elif route == "experience":
             context, sources, meta = self._experience_context(query)

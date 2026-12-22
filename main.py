@@ -320,9 +320,15 @@ class CyreneMemoryPlugin(Star):
                 result_writes = max(0, int(adapter_result.get("writes", 0) or 0))
                 if adapter_result.get("enabled"):
                     if adapter_result.get("clarify"):
-                        everos_gray.observe(observe_path, {"umo": umo_key, "route": "clarify", "sources": len(adapter_result.get("sources") or []), "writes": result_writes})
-                        await self._stop_with_direct_reply(event, adapter_result["clarify"])
-                        return
+                        # R1 (Issue #16): the read-only adapter must never
+                        # intercept the message.  A legacy clarify from an old
+                        # adapter is ignored here; the original message keeps
+                        # flowing into the normal Cyrene chain untouched.
+                        logger.info(
+                            "[Cyrene Memory] 忽略旧适配器 clarify，原始消息继续原链路 route=%s",
+                            adapter_result.get("route", "everos"),
+                        )
+                        everos_gray.observe(observe_path, {"umo": umo_key, "route": "clarify_ignored", "sources": len(adapter_result.get("sources") or []), "writes": result_writes})
                     if adapter_result.get("context"):
                         if adapter_config is None:
                             gray_context = (adapter_result.get("context") or "").strip()
@@ -2444,31 +2450,112 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
 
     @filter.llm_tool(name="cyrene_update_task")
     @via_memory_service(tool=True)
-    async def cyrene_update_task(self, event: AstrMessageEvent, 
-                                 title: str, summary: str, status: str = "active"):
+    async def cyrene_update_task(self, event: AstrMessageEvent,
+                                 title: str, summary: str, status: str = "active",
+                                 task_id: int = 0, create_new: bool = False):
         '''更新或创建一个长线任务（Task Board）。
-        
+
         触发条件：当用户要求进行复杂的、多步骤的排查、写代码、配置环境时，【必须立即调用本工具创建任务】。
         当任务有新的进展、或者遇到阻碍时，更新 summary 并保持 active/paused。
         当任务彻底完成时，将 status 设为 "done"。
         跨会话交接时，从 tasks 检索结果沿用该项目的原有标题。按「下一步、当前进度、卡点、
         目标、已核实的资料绝对路径」填写简短交接；需保留上一条仍有效的资料路径和决定。
 
+        写前对象确认（R1 / Issue #16）：
+        - 更新已有任务时优先传 task_id（从 cyrene_search 任务结果或澄清提示里获得），
+          按 ID 精确更新，不受同名/相近标题干扰；
+        - 用户确认后要「明确新建」一个与已有任务标题相似（甚至相同）的新任务时，
+          传 create_new=true；不带该参数时，同名多项或近似歧义会先澄清、零写入；
+        - 标题会自动做空格规范化（折叠连续空白），匹配、落库与提示使用同一结果。
+
         Args:
             title (string): 任务核心标题，如 "配置 MCP 通信"、"排查安卓构建"
             summary (string): 当前最新的进度摘要，包含卡点或关键结论
             status (string): 状态，从 active/paused/done 中选一个
+            task_id (integer): 可选；要更新的既有任务 ID。给了就按 ID 精确更新并校验归属，
+                不再做同名/近似歧义拦截；未给且目标不唯一时会澄清并列出候选 ID。
+            create_new (boolean): 可选；true 表示用户已确认「明确新建」，总是插入新任务，
+                即使存在同名或相近标题；默认 false 时近似歧义会先澄清、零写入。
         '''
         user_id = event.get_sender_id()
         if not user_id:
             yield "无法识别用户，未记录。"
             return
+        # R1 返工：标题规范化贯穿匹配、写入与提示（折叠连续空白、去首尾空格）。
+        title = self.storage.normalize_title(title)
+        if not title:
+            yield "未写入：任务标题为空，无法定位写入对象。"
+            return
         if getattr(self, "pilot", None) and self.pilot.legacy_denied(event.get_session_id(), title):
             logger.info(f"[Cyrene Memory] 旧入口被服务端拒绝（受管项目）: {title}")
             yield "已拒绝：该任务受管于项目试点，旧入口不能写入。"
             return
-        
-        existing = self.storage.get_task_summary(user_id, title)
+
+        # 按 ID 精确更新（R1 返工 / Issue #16）：校验任务属于当前用户，
+        # 不再经过同名/近似歧义逻辑。
+        if task_id:
+            target = self.storage.get_task_by_id(user_id, int(task_id))
+            if target is None:
+                yield f"未写入：任务 ID {task_id} 不存在或不属于当前用户，请用 cyrene_search 核对后重试。"
+                return
+            # 按 ID 更新时以目标任务的规范化标题为准，避免提示与库里标题不一致。
+            target_title = self.storage.normalize_title(target.get("title")) or title
+            # 受管项目保护必须针对真实目标执行：调用方传入的标题可能与目标不同。
+            if getattr(self, "pilot", None) and self.pilot.legacy_denied(
+                event.get_session_id(), target_title
+            ):
+                logger.info(f"[Cyrene Memory] 旧入口被服务端拒绝（受管项目，按 ID）: {target_title}")
+                yield "已拒绝：该任务受管于项目试点，旧入口不能写入。"
+                return
+            existing = target.get("summary")
+            if has_sections(existing) and not has_sections(summary):
+                logger.info(f"[Cyrene Memory] Task 写回被拒（无分段标签）: {target_title}")
+                yield (
+                    f"未写入：[{target.get('title')}] 已有分段记录，这条摘要没有分段标签，"
+                    "整体覆盖会丢掉未提交的内容。请按「进度：…；下一步：…」分段重提，"
+                    "其余段落会自动保留。"
+                )
+                return
+            self.storage.upsert_task(user_id, target_title, status, summary, task_id=int(task_id))
+            logger.info(f"[Cyrene Memory] Task 按 ID 更新: #{task_id} {target_title} [{status}]")
+            yield f"已更新任务：[#{task_id}][{status}] {target_title}"
+            return
+
+        # 写前对象确认（R1 / Issue #16）：真实写入目标不唯一或有歧义时
+        # 不写、也不顺手新建，先让模型/用户确认具体对象。
+        # create_new=true（用户已确认明确新建）时跳过歧义拦截，总是插入新任务。
+        if isinstance(create_new, str):
+            create = create_new.strip().lower() in ("true", "1", "yes")
+        else:
+            create = bool(create_new)
+        if not create:
+            similar = self.storage.find_similar_open_tasks(user_id, title)
+            exact = [row for row in similar
+                     if self.storage.normalize_title(row.get("title")) == title]
+            exact_ids = {row.get("id") for row in exact}
+            others = [row for row in similar if row.get("id") not in exact_ids]
+            if len(exact) > 1:
+                logger.info(f"[Cyrene Memory] Task 写前确认拦截（同名多项）: {title}")
+                titles = "、".join(f"[{row.get('title')}#ID {row.get('id')}]" for row in exact)
+                yield (
+                    f"未写入：找到 {len(exact)} 个同名未完成任务（{titles}），"
+                    "目标不唯一。请确认要更新哪一项：带该任务的 task_id 重新调用本工具"
+                    "（按 ID 精确更新）；用户已确认要新建同名任务时，带 create_new=true 重新调用。"
+                )
+                return
+            if not exact and others:
+                logger.info(f"[Cyrene Memory] Task 写前确认拦截（近似歧义）: {title}")
+                titles = "、".join(f"[{row.get('title')}#ID {row.get('id')}]" for row in others[:5])
+                yield (
+                    f"未写入：没有与「{title}」完全同名的未完成任务，但存在相近任务（{titles}）。"
+                    "如果是更新它们，请带对应 task_id 重新调用；"
+                    "用户已确认确属新任务时，带 create_new=true 重新调用。本次不会自动新建。"
+                )
+                return
+
+        # 明确新建（create_new=true）不读取既有同名任务的摘要，因此不会被
+        # 既有任务的分段写回保护误拦；分段保护只约束更新既有任务。
+        existing = None if create else self.storage.get_task_summary(user_id, title)
         if has_sections(existing) and not has_sections(summary):
             # 已有分段的交接记录，不接受无标签整段文本：整体覆盖会把
             # 要求、资料、下一步一起抹掉。不写库，要求按段重提。
@@ -2480,8 +2567,8 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
             )
             return
 
-        self.storage.upsert_task(user_id, title, status, summary)
-        logger.info(f"[Cyrene Memory] Task 更新: {title} [{status}]")
+        self.storage.upsert_task(user_id, title, status, summary, create=create)
+        logger.info(f"[Cyrene Memory] Task 更新: {title} [{status}]" + ("（明确新建）" if create else ""))
         yield f"已更新任务：[{status}] {title}"
 
     @filter.llm_tool(name="cyrene_update_working_memory")

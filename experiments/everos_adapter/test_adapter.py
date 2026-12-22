@@ -11,12 +11,40 @@ from adapter import AdapterConfig, EverOSAdapter, SourceMap, classify_query  # n
 
 class RoutingTests(unittest.TestCase):
     def test_classification(self):
-        self.assertEqual(classify_query("课程要求是什么？"), "course_requirement")
-        self.assertEqual(classify_query("课程现在做到哪？"), "current_progress")
-        self.assertEqual(classify_query("以前旧统计表怎么写的？"), "historical_stats")
-        self.assertEqual(classify_query("示例案例重复照片怎么处理的？"), "experience")
+        # Default (keyword routing OFF, Issue #16): only the ambiguous-write
+        # gate and explicit experience keywords fire; ordinary keyword text
+        # such as 要求/进度/历史 no longer routes anywhere.
+        self.assertEqual(classify_query("课程要求是什么？"), "none")
+        self.assertEqual(classify_query("课程现在做到哪？"), "none")
+        self.assertEqual(classify_query("以前旧统计表怎么写的？"), "none")
+        self.assertEqual(classify_query("上次那个类似的情况后来怎么着来着？"), "experience")
+        # R1 rework: technical/material words never route to experience.
+        self.assertEqual(classify_query("检查项目中重复的依赖，并计算安装包 SHA256"), "none")
+        self.assertEqual(classify_query("示例案例照片怎么处理？"), "none")
         self.assertEqual(classify_query("帮我把示例任务进度更新一下"), "ambiguous_update")
         self.assertEqual(classify_query("今天有点累，想吃点热的"), "none")
+
+    def test_classification_with_keyword_routing_enabled(self):
+        self.assertEqual(
+            classify_query("课程要求是什么？", keyword_routing=True),
+            "course_requirement",
+        )
+        self.assertEqual(
+            classify_query("课程现在做到哪？", keyword_routing=True),
+            "current_progress",
+        )
+        self.assertEqual(
+            classify_query("以前旧统计表怎么写的？", keyword_routing=True),
+            "historical_stats",
+        )
+        self.assertEqual(
+            classify_query("今天有点累，想吃点热的", keyword_routing=True), "none"
+        )
+        # R1 rework: even with keyword routing ON, technical words stay "none".
+        self.assertEqual(
+            classify_query("检查项目中重复的依赖，并计算安装包 SHA256", keyword_routing=True),
+            "none",
+        )
 
     def test_default_off_and_session_allowlist(self):
         cfg = AdapterConfig(enabled=False)
