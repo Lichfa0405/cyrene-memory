@@ -320,9 +320,15 @@ class CyreneMemoryPlugin(Star):
                 result_writes = max(0, int(adapter_result.get("writes", 0) or 0))
                 if adapter_result.get("enabled"):
                     if adapter_result.get("clarify"):
-                        everos_gray.observe(observe_path, {"umo": umo_key, "route": "clarify", "sources": len(adapter_result.get("sources") or []), "writes": result_writes})
-                        await self._stop_with_direct_reply(event, adapter_result["clarify"])
-                        return
+                        # R1 (Issue #16): the read-only adapter must never
+                        # intercept the message.  A legacy clarify from an old
+                        # adapter is ignored here; the original message keeps
+                        # flowing into the normal Cyrene chain untouched.
+                        logger.info(
+                            "[Cyrene Memory] 忽略旧适配器 clarify，原始消息继续原链路 route=%s",
+                            adapter_result.get("route", "everos"),
+                        )
+                        everos_gray.observe(observe_path, {"umo": umo_key, "route": "clarify_ignored", "sources": len(adapter_result.get("sources") or []), "writes": result_writes})
                     if adapter_result.get("context"):
                         if adapter_config is None:
                             gray_context = (adapter_result.get("context") or "").strip()
@@ -2463,11 +2469,38 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         if not user_id:
             yield "无法识别用户，未记录。"
             return
+        if not (title or "").strip():
+            yield "未写入：任务标题为空，无法定位写入对象。"
+            return
         if getattr(self, "pilot", None) and self.pilot.legacy_denied(event.get_session_id(), title):
             logger.info(f"[Cyrene Memory] 旧入口被服务端拒绝（受管项目）: {title}")
             yield "已拒绝：该任务受管于项目试点，旧入口不能写入。"
             return
-        
+
+        # 写前对象确认（R1 / Issue #16）：真实写入目标不唯一或有歧义时
+        # 不写、也不顺手新建，先让模型/用户确认具体对象。
+        similar = self.storage.find_similar_open_tasks(user_id, title)
+        exact = [row for row in similar if (row.get("title") or "").strip() == title.strip()]
+        exact_ids = {row.get("id") for row in exact}
+        others = [row for row in similar if row.get("id") not in exact_ids]
+        if len(exact) > 1:
+            logger.info(f"[Cyrene Memory] Task 写前确认拦截（同名多项）: {title}")
+            titles = "、".join(f"[{row.get('title')}#{row.get('id')}]" for row in exact)
+            yield (
+                f"未写入：找到 {len(exact)} 个同名未完成任务（{titles}），"
+                "目标不唯一，请先确认要更新哪一项（用 cyrene_search 查看后带完整标题重提）。"
+            )
+            return
+        if not exact and others:
+            logger.info(f"[Cyrene Memory] Task 写前确认拦截（近似歧义）: {title}")
+            titles = "、".join(f"[{row.get('title')}]" for row in others[:5])
+            yield (
+                f"未写入：没有与「{title}」完全同名的未完成任务，但存在相近任务（{titles}）。"
+                "如果是更新它们，请用其完整标题重提；确属新任务，请核对标题后重试。"
+                "本次不会自动新建。"
+            )
+            return
+
         existing = self.storage.get_task_summary(user_id, title)
         if has_sections(existing) and not has_sections(summary):
             # 已有分段的交接记录，不接受无标签整段文本：整体覆盖会把

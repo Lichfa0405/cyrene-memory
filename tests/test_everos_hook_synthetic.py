@@ -100,7 +100,9 @@ class EverOSHookSyntheticTest(unittest.TestCase):
         self.assertEqual(adapter.calls, [("session-course-demo", "课程要求是什么？")])
         self.assertEqual(self.plugin.last_everos_result["route"], "course_requirement")
 
-    def test_clarify_stops_without_touching_prompt(self) -> None:
+    def test_legacy_clarify_is_ignored_and_message_continues(self) -> None:
+        """R1 / Issue #16: even a legacy adapter clarify must never stop the
+        event; the original message keeps flowing into the normal chain."""
         adapter = FakeAdapter({
             "enabled": True,
             "route": "ambiguous_update",
@@ -114,10 +116,12 @@ class EverOSHookSyntheticTest(unittest.TestCase):
         self.plugin.everos_adapter = adapter
         item = event("帮我把示例任务的进度更新一下", session="everos-test-a")
         request = types.SimpleNamespace(prompt="ORIGINAL")
-        run(self.plugin.on_llm_request(item, request))
-        self.assertTrue(item.stopped)
-        self.assertEqual(item.sent, ["CLARIFY-SYNTHETIC"])
+        with mock.patch.object(self.plugin, "_is_private_chat", return_value=False):
+            run(self.plugin.on_llm_request(item, request))
+        self.assertFalse(item.stopped)
+        self.assertEqual(item.sent, [])
         self.assertEqual(request.prompt, "ORIGINAL")
+        self.assertEqual(adapter.calls, [("everos-test-a", "帮我把示例任务的进度更新一下")])
 
     def test_fallback_continues_original_path(self) -> None:
         adapter = FakeAdapter({

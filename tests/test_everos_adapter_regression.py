@@ -249,7 +249,10 @@ def test_stale_mapping_relocates_then_reuploads(tmp_path, monkeypatch):
     assert len(ad.source_map.data["docs"]) == 1
 
 
-def test_ambiguous_update_clarifies_with_zero_writes(tmp_path):
+def test_ambiguous_update_never_blocks_and_never_queries_fixed_task_ids(tmp_path):
+    """R1 / Issue #16: the read-only adapter must not intercept ambiguous
+    writes, must not return a blocking clarify, and must not query fixed
+    task ids 1/2.  Confirmation happens at the real write entry only."""
     db = tmp_path / "cyrene.db"
     conn = sqlite3.connect(db)
     conn.execute("create table tasks (id integer primary key, title text)")
@@ -265,8 +268,11 @@ def test_ambiguous_update_clarifies_with_zero_writes(tmp_path):
         "everos-test-unbound", "帮我把示例任务的进度更新一下"
     )
     assert result["route"] == "ambiguous_update" and result["enabled"] is True
-    assert result["clarify"]
-    assert [c["id"] for c in result["meta"]["candidates"]] == [1, 2]
+    # No blocking clarify any more; at most an explicit "ignored" marker.
+    assert not result.get("clarify")
+    assert result.get("clarify_ignored") is True
+    assert result["context"] == "" and result["sources"] == []
+    assert "candidates" not in result.get("meta", {})
     assert (
         result["everos_calls"], result["injection_chars"], result["writes"]
     ) == (0, 0, 0)
@@ -340,6 +346,7 @@ def test_session_route_binding_is_per_session_and_default_deny(tmp_path):
     session_other = "session-other-demo"
     ad = _adapter(
         tmp_path,
+        keyword_routing_enabled=True,
         session_routes={
             session_course: ["course_requirement"],
             session_experience: ["experience"],
@@ -412,9 +419,23 @@ def test_session_route_binding_is_per_session_and_default_deny(tmp_path):
 
 
 def test_fallback_when_everos_unavailable(tmp_path):
-    ad = _adapter(tmp_path)
+    # Keyword-route drills need the experimental routing flag enabled, and
+    # course retrieval needs an explicit unique course binding (Issue #16).
+    req = tmp_path / "req.txt"
+    req.write_text("课程要求：示例课程说明。", encoding="utf-8")
+    ad = _adapter(
+        tmp_path,
+        keyword_routing_enabled=True,
+        course_aliases={
+            "课程甲": {
+                "course_id": "course-demo",
+                "project_id": "course-req",
+                "requirement_path": str(req),
+            }
+        },
+    )
     ad.client.fail_paths["/api/v2/knowledge/search"] = 503
-    course_result = ad.answer_context("everos-test-a", "课程要求是什么？")
+    course_result = ad.answer_context("everos-test-a", "课程「课程甲」的要求是什么？")
     assert course_result["enabled"] is False
     assert course_result["route"] == "fallback_everos_unavailable"
     assert course_result["context"] == "" and course_result["sources"] == []

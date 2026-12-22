@@ -2,6 +2,7 @@ import re
 import os
 import time
 import sqlite3
+import difflib
 
 try:
     from astrbot.api import logger
@@ -876,6 +877,31 @@ class CyreneStorage:
             return [dict(r) for r in rows]
         finally:
             conn.close()
+
+    def find_similar_open_tasks(self, user_id: str, title: str, limit: int = 8):
+        """同用户下与标题相近的未完成任务，供写前对象确认使用。
+
+        只做字符级近似（双向包含 + 字符重合度），不做任何猜测性合并。
+        """
+        needle = (title or "").strip()
+        if not needle:
+            return []
+        rows = self.get_all_tasks(user_id)
+        scored: list[tuple[float, dict]] = []
+        for row in rows:
+            if row.get("status") == "done":
+                continue
+            cand = (row.get("title") or "").strip()
+            if not cand:
+                continue
+            if needle in cand or cand in needle:
+                scored.append((1.0, row))
+                continue
+            ratio = difflib.SequenceMatcher(None, needle, cand).ratio()
+            if ratio >= 0.6:
+                scored.append((ratio, row))
+        scored.sort(key=lambda item: (-item[0], item[1].get("updated_at") or 0))
+        return [row for _, row in scored[:limit]]
 
     # ---------- Embeddings ----------
     def save_embedding(self, record_id: int, record_type: str, vector_bytes: bytes):

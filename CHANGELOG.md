@@ -3,6 +3,15 @@
 规则：每次改动插件代码都递增 metadata.yaml 的 version，并在本文件顶部追加一条。
 任何 CREATE / ALTER / 索引变更还要同步递增 storage.py 的 SCHEMA_VERSION。
 
+## v2.3.10 — 2026-12-22
+R1 整改（Issue #16）：只读 EverOS 检索不再拦截消息：
+1. 新增 `everos_adapter.keyword_routing_enabled`（默认关闭），公开配置构造入口真实读取；关闭时全文关键词路由不再把普通任务书误判为课程资料或歧义写入。
+2. 只读适配器不再返回阻断式 clarify，移除固定 task id 1/2 查询；宿主入口兼容忽略旧适配器的 clarify，原始消息继续原链路。
+3. 区分「明确跳过检索」与「未分类」：明确跳过不再被 natural_experience_fallback 捞回；经历试用仅限 experience 路由。
+4. 课程检索要求明确课程绑定且唯一对象；无绑定或多绑定一律拒绝，不按默认项目猜测。
+5. `cyrene_update_task` 写前对象确认：同名多项或近似歧义时澄清、零写入、不顺手新建；保留受管项目拒绝与分段写回保护。
+6. 新增 tests/test_r1_message_interception.py 隔离回归（16 例），更新既有 EverOS 回归与钩子测试。
+
 ## v2.3.9 — 2026-12-19
 公开仓同步 v2.3.8 基础能力：
 1. 同步独立程序、远端记忆桥接、私有召回、核心影子、任务写回、澄清续答与 QQ 私聊试点闸门等模块及对应测试文档。
