@@ -130,6 +130,12 @@ class Scheduler:
             raise ValueError("页码无效")
         return page
 
+    def _publish_recovery(self):
+        # New BUSY errors still re-latch in _loop. Only a complete poll
+        # resets the consecutive failure counter. Never clear a fatal error.
+        if self.healthy and not self.closed and self.error == "database_busy":
+            self.error = ""
+
     async def _poll(self):
         await self._db(self.store.reconcile)
         for job_id, (claim, signal, task) in list(self.active.items()):
@@ -142,6 +148,11 @@ class Scheduler:
                                   self.lease_seconds):
                 # Includes cancellation, expired or superseded lease.
                 signal.set()
+        # All active leases and cancellation signals have been checked.
+        # These workers must not wait for an unrelated (possibly empty)
+        # claim. With no workers, keep BUSY until claim or poll succeeds.
+        if self.active:
+            self._publish_recovery()
         while not self.closed and self.healthy and len(self.active) < self.concurrency:
             claim = await self._db(self.store.claim, self.worker_id,
                                    self.concurrency, self.lease_seconds)
@@ -153,10 +164,7 @@ class Scheduler:
                 await self._db(self.store.finish, claim["job_id"], claim["token"],
                                "interrupted")
                 break
-            # Reconciliation and lease checks succeeded, and claim committed.
-            # Publish recovery before the worker can race the next claim.
-            if self.error == "database_busy":
-                self.error = ""
+            self._publish_recovery()
             signal = asyncio.Event()
             task = asyncio.create_task(self._execute(claim, signal), context=contextvars.Context())
             self.active[claim["job_id"]] = claim, signal, task
@@ -185,7 +193,7 @@ class Scheduler:
                 if busy_polls and self.healthy:
                     LOG.info("后台作业数据库恢复，已重新核对租约")
                     busy_polls = 0
-                    self.error = ""
+                    self._publish_recovery()
                 try:
                     await asyncio.wait_for(self.wake.wait(), timeout=self.poll_seconds)
                 except TimeoutError:
