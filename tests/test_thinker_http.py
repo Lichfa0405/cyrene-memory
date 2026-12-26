@@ -56,6 +56,9 @@ def test_manual_thinker_http_is_private_and_does_not_hold_chat_lock(tmp_path, mo
 
         async def stalled_model(self, messages, tools=None, *, use_system_prompt=False):
             calls.append((messages, tools))
+            if len(messages) == 1:
+                assert messages == [{"role": "user", "content": "Reply with OK only."}]
+                return {"content": "OK"}
             entered.set()
             await release.wait()
             return {"content": json.dumps({
@@ -150,6 +153,17 @@ def test_manual_thinker_http_is_private_and_does_not_hold_chat_lock(tmp_path, mo
                     assert len(calls) == 1
                     await bridge("page", method="GET", suffix="thinker_result",
                                  params={"run_id": run_id}, expect=(403, 404))
+                    await bridge("page", method="POST", suffix="thinker_probe",
+                                 data={"request_id": "probe"}, expect=(403, 404))
+                    await http(prefix + "probe", {"request_id": "probe", "scope_id": "demo"},
+                               expect=(400,))
+                    assert len(calls) == 1
+                    await chat.thinker.active
+                    probe = await http(prefix + "probe", {"request_id": "probe"})
+                    await chat.thinker.active
+                    checked = await http(prefix + "result?run_id=" + probe["run_id"])
+                    assert checked["status"] == "completed" and not checked["sources"]
+                    assert len(calls) == 2
                 finally:
                     release.set()
                     await asyncio.to_thread(server.shutdown)
