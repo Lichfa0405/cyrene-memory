@@ -1,0 +1,26 @@
+{
+  "baseline": "d9a472098f934b0b7d5fa708f180ec9cdfef4377",
+  "locked_candidate": "3eb7648aa86d9387ce6d510ad347f110ee18407c",
+  "tree": "1195cb3d218ab95237ad2cf77bb2159b8742a629",
+  "blobs": {
+    "docs/R2.1-01-background-jobs-panel.md": "f4ddbb96ebcb399eaf4161db5734ea4eef823547",
+    "docs/R2.1-01-persistent-jobs.md": "5fbdc701137e72d41e8e8ac1ddbd175bcfc72a02",
+    "standalone.py": "08cdf5390dcbb378f3deef944d3dc69a81caf619",
+    "standalone_app.py": "7346d2297c8c0f1d7bdca427988d5aacbe1d5020",
+    "standalone_dashboard.js": "b44a1c5523bbcffc915321037d4e9c88e86a8ad8",
+    "tests/r2101_blind_contract.md": "4bf05938bfad35267504290d36e1729dcc167d83",
+    "tests/r2101_panel_demo.py": "6be2465854074d41fb2e2261d9e42b3d9d6146c6",
+    "tests/r2101_panel_smoke.py": "4bc6b8e5205b5e2ef270cdcb20353b7c16b4d45e",
+    "tests/r2101_regression_compare.py": "0e96b6bc049a0224a9b236700a862bf6f59dcdad",
+    "tests/test_r2101_blind.py": "ad77575f4a5cf8923e0841de69fb486f70de2a2e",
+    "tests/test_r2101_execution.py": "a737527067e883d9b524d41bccbc85afa3b27313",
+    "tests/test_r2101_scheduler.py": "356a27f707408a6728e8ab06a2fc818f827a6562",
+    "tests/test_r21_job_store.py": "1d4291ef831d18200659994b707355dcf4c45e83",
+    "tests/thinker_r2101_demo.py": "63ab2cd92334d2367c1225a97309504fe47f41f1",
+    "thinker/__init__.py": "f8c9e1450a9c5e457285e767eef09d153ef08650",
+    "thinker/archive.py": "7f07c9ea1f7192a39440c7e5cb644a2c87670a4d",
+    "thinker/inference.py": "ee43681cc565f27f5d18ac03fc5e85dee13741dd",
+    "thinker/job_store.py": "1b6fe8269f1b9be73768c52956d0401b6678f750",
+    "thinker/jobs.py": "1da514b9bae2e373cd38481af55d31640f886c29"
+  }
+}

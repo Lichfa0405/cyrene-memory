@@ -1,0 +1,12 @@
+{
+  "J01_browser_close": "passed",
+  "two_tasks": [
+    "completed",
+    "completed"
+  ],
+  "model_stub_calls": 4,
+  "paid_calls": 0,
+  "memory_unchanged": true,
+  "desktop_mobile": "captured from real local dashboard",
+  "browser_errors": []
+}

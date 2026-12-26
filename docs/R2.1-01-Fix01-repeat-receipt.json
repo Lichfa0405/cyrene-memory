@@ -1,0 +1,490 @@
+{
+  "sha": "fc6091554e45e1993b31f4588d67bf1b3ffc29b4",
+  "tree": "322d30009af321e166961c0fe67ff78c8ad1f5bc",
+  "test_sha256": "5001b430e25f1732817b0e58a5e85e3c6b7958c00b29dc375123b51f2088c2d7",
+  "test_nodes": [
+    "tests/test_r2101_blind.py::test_J02_fifo_and_J18_idle",
+    "tests/test_r2101_blind.py::test_J04_concurrency[normal]",
+    "tests/test_r2101_blind.py::test_J04_concurrency[B-arrives-first]"
+  ],
+  "repetitions": 50,
+  "python": "3.12.16",
+  "pytest": "pytest 9.0.2",
+  "command": [
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "tests/test_r2101_blind.py",
+    "-k",
+    "J04 or J02_fifo"
+  ],
+  "iterations": [
+    {
+      "index": 1,
+      "exit_code": 0,
+      "elapsed_seconds": 1.017916,
+      "error": null,
+      "log": "001.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 2,
+      "exit_code": 0,
+      "elapsed_seconds": 0.939774,
+      "error": null,
+      "log": "002.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 3,
+      "exit_code": 0,
+      "elapsed_seconds": 0.985846,
+      "error": null,
+      "log": "003.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706",
+      "pytest_summary": "3 passed, 11 deselected in 0.74s"
+    },
+    {
+      "index": 4,
+      "exit_code": 0,
+      "elapsed_seconds": 0.899959,
+      "error": null,
+      "log": "004.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 5,
+      "exit_code": 0,
+      "elapsed_seconds": 0.912209,
+      "error": null,
+      "log": "005.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 6,
+      "exit_code": 0,
+      "elapsed_seconds": 0.977372,
+      "error": null,
+      "log": "006.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706",
+      "pytest_summary": "3 passed, 11 deselected in 0.74s"
+    },
+    {
+      "index": 7,
+      "exit_code": 0,
+      "elapsed_seconds": 0.925478,
+      "error": null,
+      "log": "007.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 8,
+      "exit_code": 0,
+      "elapsed_seconds": 0.935181,
+      "error": null,
+      "log": "008.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 9,
+      "exit_code": 0,
+      "elapsed_seconds": 0.903125,
+      "error": null,
+      "log": "009.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 10,
+      "exit_code": 0,
+      "elapsed_seconds": 0.996883,
+      "error": null,
+      "log": "010.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 11,
+      "exit_code": 0,
+      "elapsed_seconds": 0.971662,
+      "error": null,
+      "log": "011.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 12,
+      "exit_code": 0,
+      "elapsed_seconds": 0.952045,
+      "error": null,
+      "log": "012.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 1.009528,
+      "error": null,
+      "log": "013.log",
+      "log_sha256": "ab2fb547df74f14fe48e743f4e058320d973eaf8e43e476bb8ef748b2fa394a8",
+      "pytest_summary": "3 passed, 11 deselected in 0.77s"
+    },
+    {
+      "index": 14,
+      "exit_code": 0,
+      "elapsed_seconds": 1.023549,
+      "error": null,
+      "log": "014.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 15,
+      "exit_code": 0,
+      "elapsed_seconds": 1.020272,
+      "error": null,
+      "log": "015.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 16,
+      "exit_code": 0,
+      "elapsed_seconds": 0.997886,
+      "error": null,
+      "log": "016.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706",
+      "pytest_summary": "3 passed, 11 deselected in 0.74s"
+    },
+    {
+      "index": 17,
+      "exit_code": 0,
+      "elapsed_seconds": 0.91379,
+      "error": null,
+      "log": "017.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 18,
+      "exit_code": 0,
+      "elapsed_seconds": 0.923114,
+      "error": null,
+      "log": "018.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 19,
+      "exit_code": 0,
+      "elapsed_seconds": 0.98858,
+      "error": null,
+      "log": "019.log",
+      "log_sha256": "0fe30c5cb8b81ffaaf1c36bbccd74e7e88a35e4c8db6554b34d00334ac037cef",
+      "pytest_summary": "3 passed, 11 deselected in 0.76s"
+    },
+    {
+      "index": 20,
+      "exit_code": 0,
+      "elapsed_seconds": 0.885728,
+      "error": null,
+      "log": "020.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 21,
+      "exit_code": 0,
+      "elapsed_seconds": 0.91872,
+      "error": null,
+      "log": "021.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 22,
+      "exit_code": 0,
+      "elapsed_seconds": 0.899639,
+      "error": null,
+      "log": "022.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 23,
+      "exit_code": 0,
+      "elapsed_seconds": 0.90967,
+      "error": null,
+      "log": "023.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 24,
+      "exit_code": 0,
+      "elapsed_seconds": 0.907706,
+      "error": null,
+      "log": "024.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 25,
+      "exit_code": 0,
+      "elapsed_seconds": 0.928715,
+      "error": null,
+      "log": "025.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 26,
+      "exit_code": 0,
+      "elapsed_seconds": 0.966118,
+      "error": null,
+      "log": "026.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 27,
+      "exit_code": 0,
+      "elapsed_seconds": 1.073061,
+      "error": null,
+      "log": "027.log",
+      "log_sha256": "e84a0002fbb92693ba15543d726b7a52414b7dbf9761f5982ba121848f26d9e6",
+      "pytest_summary": "3 passed, 11 deselected in 0.79s"
+    },
+    {
+      "index": 28,
+      "exit_code": 0,
+      "elapsed_seconds": 0.978723,
+      "error": null,
+      "log": "028.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 29,
+      "exit_code": 0,
+      "elapsed_seconds": 0.978324,
+      "error": null,
+      "log": "029.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 30,
+      "exit_code": 0,
+      "elapsed_seconds": 0.970915,
+      "error": null,
+      "log": "030.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706",
+      "pytest_summary": "3 passed, 11 deselected in 0.74s"
+    },
+    {
+      "index": 31,
+      "exit_code": 0,
+      "elapsed_seconds": 0.969449,
+      "error": null,
+      "log": "031.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    },
+    {
+      "index": 32,
+      "exit_code": 0,
+      "elapsed_seconds": 0.909748,
+      "error": null,
+      "log": "032.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 33,
+      "exit_code": 0,
+      "elapsed_seconds": 0.863086,
+      "error": null,
+      "log": "033.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 34,
+      "exit_code": 0,
+      "elapsed_seconds": 0.887925,
+      "error": null,
+      "log": "034.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 35,
+      "exit_code": 0,
+      "elapsed_seconds": 0.956525,
+      "error": null,
+      "log": "035.log",
+      "log_sha256": "6c636f86de8db90cf281c8a6b646d1b09755cc47dba1be2560bfc003fa81f601",
+      "pytest_summary": "3 passed, 11 deselected in 0.75s"
+    },
+    {
+      "index": 36,
+      "exit_code": 0,
+      "elapsed_seconds": 1.021816,
+      "error": null,
+      "log": "036.log",
+      "log_sha256": "e84a0002fbb92693ba15543d726b7a52414b7dbf9761f5982ba121848f26d9e6",
+      "pytest_summary": "3 passed, 11 deselected in 0.79s"
+    },
+    {
+      "index": 37,
+      "exit_code": 0,
+      "elapsed_seconds": 0.997667,
+      "error": null,
+      "log": "037.log",
+      "log_sha256": "ab2fb547df74f14fe48e743f4e058320d973eaf8e43e476bb8ef748b2fa394a8",
+      "pytest_summary": "3 passed, 11 deselected in 0.77s"
+    },
+    {
+      "index": 38,
+      "exit_code": 0,
+      "elapsed_seconds": 1.052921,
+      "error": null,
+      "log": "038.log",
+      "log_sha256": "69ae7088beb1556759d8d5633dc20178e6f375c766ecbffe4dca571ae7c3abe6",
+      "pytest_summary": "3 passed, 11 deselected in 0.82s"
+    },
+    {
+      "index": 39,
+      "exit_code": 0,
+      "elapsed_seconds": 1.06138,
+      "error": null,
+      "log": "039.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282",
+      "pytest_summary": "3 passed, 11 deselected in 0.73s"
+    },
+    {
+      "index": 40,
+      "exit_code": 0,
+      "elapsed_seconds": 0.942862,
+      "error": null,
+      "log": "040.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 41,
+      "exit_code": 0,
+      "elapsed_seconds": 0.946682,
+      "error": null,
+      "log": "041.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706",
+      "pytest_summary": "3 passed, 11 deselected in 0.74s"
+    },
+    {
+      "index": 42,
+      "exit_code": 0,
+      "elapsed_seconds": 0.865769,
+      "error": null,
+      "log": "042.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 43,
+      "exit_code": 0,
+      "elapsed_seconds": 0.98894,
+      "error": null,
+      "log": "043.log",
+      "log_sha256": "73ad6e082a8a22c0836ab22a470d90170e104d90c66067a6b6755b17ad7f5e59",
+      "pytest_summary": "3 passed, 11 deselected in 0.78s"
+    },
+    {
+      "index": 44,
+      "exit_code": 0,
+      "elapsed_seconds": 0.867841,
+      "error": null,
+      "log": "044.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166",
+      "pytest_summary": "3 passed, 11 deselected in 0.69s"
+    },
+    {
+      "index": 45,
+      "exit_code": 0,
+      "elapsed_seconds": 0.882281,
+      "error": null,
+      "log": "045.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166",
+      "pytest_summary": "3 passed, 11 deselected in 0.69s"
+    },
+    {
+      "index": 46,
+      "exit_code": 0,
+      "elapsed_seconds": 0.891078,
+      "error": null,
+      "log": "046.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778",
+      "pytest_summary": "3 passed, 11 deselected in 0.68s"
+    },
+    {
+      "index": 47,
+      "exit_code": 0,
+      "elapsed_seconds": 0.975776,
+      "error": null,
+      "log": "047.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f",
+      "pytest_summary": "3 passed, 11 deselected in 0.72s"
+    },
+    {
+      "index": 48,
+      "exit_code": 0,
+      "elapsed_seconds": 0.934958,
+      "error": null,
+      "log": "048.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e",
+      "pytest_summary": "3 passed, 11 deselected in 0.70s"
+    },
+    {
+      "index": 49,
+      "exit_code": 1,
+      "elapsed_seconds": 1.045359,
+      "error": null,
+      "log": "049.log",
+      "log_sha256": "288cdb2c7ba30d977d5460a6b54bfb68c9ecd550a4ce29f547d3be417e63e296",
+      "pytest_summary": "1 failed, 2 passed, 11 deselected in 0.78s"
+    },
+    {
+      "index": 50,
+      "exit_code": 0,
+      "elapsed_seconds": 0.93051,
+      "error": null,
+      "log": "050.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976",
+      "pytest_summary": "3 passed, 11 deselected in 0.71s"
+    }
+  ],
+  "passed": 49,
+  "failed": 1,
+  "checkout_unchanged": true,
+  "j04_views": {
+    "normal_passes": 50,
+    "inverted_arrival_passes": 50,
+    "serial_fifo_passes": 49
+  },
+  "run049_failure_excerpt": {
+    "node": "tests/test_r2101_blind.py::test_J02_fifo_and_J18_idle",
+    "exception": "ValueError: 档案辅助文件无效",
+    "site": "thinker/archive.py:69",
+    "context": "Archive.read → connect → _check; transient sidecar lstat validation. Actual sidecar mode/nlink not recorded; zero-link/unlink race is a plausible hypothesis, not established for this occurrence.",
+    "claim_order_failure_observed": false
+  }
+}

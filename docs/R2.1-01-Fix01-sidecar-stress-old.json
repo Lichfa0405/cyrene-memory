@@ -1,0 +1,61 @@
+{
+  "revision": "33b15dd0502f112bea99a60c22a7aa5cd3277a88",
+  "expect": "baseline",
+  "sqlite_version": "3.55.0",
+  "writes": 2000,
+  "checks": 43832,
+  "wall_seconds": 1.915,
+  "observed_samples": {
+    "regular_one": 19391,
+    "regular_zero": 16,
+    "other": 0,
+    "missing": 24425
+  },
+  "zero_initial_checks": {
+    "accepted": 0,
+    "rejected": 16,
+    "no_recheck": 16,
+    "recheck_missing": 0,
+    "recheck_regular_one": 0,
+    "recheck_regular_zero": 0,
+    "recheck_other": 0,
+    "more_than_one_recheck": 0
+  },
+  "recheck_outcomes": {},
+  "actual_zero_stat_examples": [
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 9734
+    },
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 9738
+    },
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 9947
+    }
+  ],
+  "errors": {
+    "ValueError: 档案辅助文件无效": 16
+  },
+  "errors_without_initial_zero": {},
+  "negative_controls": {
+    "-journal:symlink": "档案辅助文件无效",
+    "-journal:hardlink": "档案辅助文件无效",
+    "-wal:symlink": "档案辅助文件无效",
+    "-wal:hardlink": "档案辅助文件无效",
+    "-shm:symlink": "档案辅助文件无效",
+    "-shm:hardlink": "档案辅助文件无效"
+  },
+  "safety_failures": [],
+  "warning": "Observed frequency depends on scheduling; zero observations do not prove race absence.",
+  "guard_failures": [],
+  "paid_api_calls": 0
+}

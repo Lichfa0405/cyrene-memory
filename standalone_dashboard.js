@@ -87,6 +87,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     .entry.selected {background:#30253e}
     .note {margin-top:10px;color:#efc792}
     .note:empty {display:none}
+    [hidden] {display:none!important}
+    .job-group {margin-top:12px}
+    .job-group h3 {margin:0 0 5px}
+    .job-group .entry {margin:5px 0}
+    .job-detail {border-top:1px solid var(--border);margin-top:14px;padding-top:12px}
+    .job-actions {justify-content:flex-start;margin-top:10px}
+    .job-detail p {margin-top:4px}
+    .job-control {display:flex;align-items:center;gap:5px;font-size:12px}
+    .job-control select {max-width:130px}
     @media (max-width:760px){.grid {grid-template-columns:minmax(0,1fr)} form,article,aside {padding:14px}}
     @media (max-width:450px){.fields {grid-template-columns:minmax(0,1fr)}}
   `);
@@ -94,7 +103,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   const left = element(grid, 'section');
   const form = element(left, 'form');
   const heading = element(form, 'div', null, 'line');
-  element(heading, 'h2', '德谬歌 · 手动思考');
+  const formTitle = element(heading, 'h2', '德谬歌 · 手动思考');
   element(heading, 'span', config.model, 'meta');
   element(form, 'p', '只读所选材料，结果单独归档。不会修改记忆或执行任务。', 'meta');
   const probe = element(heading, 'button', '测试连接');
@@ -225,8 +234,30 @@ window.addEventListener('DOMContentLoaded', async () => {
   const stop = element(actionRow, 'button', '停止思考');
   stop.type = 'button';
   stop.hidden = !Object.hasOwn(config, 'active_run_id') && !config.scope_options;
+  const priorityControl = element(actionRow, 'label', null, 'job-control');
+  priorityControl.hidden = true;
+  element(priorityControl, 'span', '优先级');
+  const priority = element(priorityControl, 'select');
+  priority.setAttribute('aria-label', '作业优先级');
+  element(priority, 'option', '普通').value = '0';
+  element(priority, 'option', '人工加急').value = '1';
   const note = element(form, 'p', '', 'note');
   note.setAttribute('role', 'status');
+  const jobPanel = element(left, 'article');
+  jobPanel.hidden = true;
+  jobPanel.setAttribute('aria-label', '后台作业');
+  const jobHeader = element(jobPanel, 'div', null, 'line');
+  element(jobHeader, 'h2', '后台作业');
+  const jobRefresh = element(jobHeader, 'button', '刷新作业');
+  const jobStatus = element(jobPanel, 'p', '', 'meta');
+  const jobList = element(jobPanel, 'div');
+  const jobPages = element(jobPanel, 'div', null, 'line');
+  const jobPrev = element(jobPages, 'button', '上一页作业');
+  const jobPageLabel = element(jobPages, 'span', '', 'meta');
+  const jobNext = element(jobPages, 'button', '下一页作业');
+  const jobDetail = element(jobPanel, 'section', null, 'job-detail');
+  const jobNote = element(jobPanel, 'p', '', 'note');
+  jobNote.setAttribute('role', 'status');
   const result = element(left, 'article');
   result.setAttribute('aria-label', '思考结果');
   const sidebar = element(grid, 'aside');
@@ -251,6 +282,27 @@ window.addEventListener('DOMContentLoaded', async () => {
   let stopping = false, stoppedRun = '';
   let activeCandidate = '', activeStatus = '';
   let displayedRun = '';
+  let jobPage = 1, selectedJob = '', jobBusy = false, jobHealthy = false;
+  let jobsPending = false;
+  const jobsEnabled = () => config.jobs_enabled === true;
+  const jobLabels = new Map(Object.entries({
+    queued:'排队中', running:'执行中', cancelling:'正在取消', review:'结果待确认',
+    interrupted:'已中断', completed:'已完成', insufficient:'依据不足',
+    failed:'失败', timed_out:'已超时', cancelled:'已取消'
+  }));
+  const jobLabel = job => jobLabels.get(job?.status) || '状态未知';
+  const jobPending = job => ['queued','running','cancelling'].includes(job?.status);
+  const jobDate = value => {
+    if (value == null) return '—';
+    const d = new Date(typeof value === 'number' ? value * 1000 : value);
+    return Number.isFinite(d.getTime()) ? d.toLocaleString('zh-CN', {hour12:false}) : '—';
+  };
+  function jobMode() {
+    jobPanel.hidden = priorityControl.hidden = !jobsEnabled();
+    formTitle.textContent = jobsEnabled() ? '德谬歌 · 提交思考作业' : '德谬歌 · 手动思考';
+    stop.hidden = jobsEnabled() || (!Object.hasOwn(config, 'active_run_id') && !config.scope_options);
+  }
+  jobMode();
   const authScopes = () => Array.isArray(config.scopes) ? config.scopes : [];
   const stoppable = () => {
     const id = config.active_run_id || activeCandidate;
@@ -259,12 +311,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
 
   function buttonState() {
-    probe.disabled = sending || stopping || config.busy;
+    jobMode();
+    probe.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy);
     stop.disabled = sending || stopping || !stoppable() || stoppedRun === stoppable();
-    submit.disabled = sending || stopping || config.busy || !authScopes().includes(scope.value) || !question.value.trim() || filters() === null;
-    scope.disabled = sending;
+    submit.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy) || !authScopes().includes(scope.value) || !question.value.trim() || filters() === null;
+    scope.disabled = priority.disabled = sending;
     stop.textContent = stopping ? '正在请求停止…' : '停止思考';
-    submit.textContent = sending ? '提交中…' : config.busy ? '正在处理' : '开始思考';
+    submit.textContent = sending ? '提交中…' : jobsEnabled() ? '加入后台作业' : config.busy ? '正在处理' : '开始思考';
   }
   function detail(run) {
     const expanded = displayedRun === run?.run_id ? new Set(Array.from(
@@ -386,6 +439,120 @@ window.addEventListener('DOMContentLoaded', async () => {
     showEvidence('已核验引用', cited, 'cite');
     showEvidence('其他已读取材料（未引用）', evidence, 'read');
   }
+  async function mutateJob(relative, payload, confirmation) {
+    if (!jobsEnabled() || jobBusy) return;
+    if (confirmation && !confirm(confirmation)) return;
+    jobBusy = true;
+    jobNote.textContent = '正在提交操作…';
+    for (const n of jobDetail.querySelectorAll('button[data-mutation]')) n.disabled = true;
+    try {
+      await apiPost('page/thinker_job_' + relative, payload);
+      jobNote.textContent = '操作已返回，请查看最新作业状态。';
+    } catch {
+      jobNote.textContent = '操作结果未确认，请刷新检查。不会自动重试或重复派发。';
+    } finally {
+      jobBusy = false;
+      load();
+    }
+  }
+  function showJob(job) {
+    jobDetail.replaceChildren();
+    if (!job) {
+      element(jobDetail, 'p', '选择一个作业查看详情。', 'meta');
+      return;
+    }
+    element(jobDetail, 'h3', '作业详情');
+    element(jobDetail, 'p', job.question || '连接测试');
+    element(jobDetail, 'p', jobLabel(job) + ' · ' + (job.priority === 1 ? '人工加急' : '普通') + ' · 尝试 ' + (job.attempt_no ?? '未知'), 'meta');
+    element(jobDetail, 'p', '作业编号：' + job.job_id, 'meta');
+    element(jobDetail, 'p', '来源：' + (job.source === 'panel' ? '本机面板' : '未指定') + ' · 类型：' + (job.job_type === 'probe' ? '连接测试' : '思考') + ' · 超时上限 ' + (Number.isFinite(job.timeout) ? job.timeout + ' 秒' : '未知'), 'meta');
+    element(jobDetail, 'p', '创建 ' + jobDate(job.created_at) + ' · 开始 ' + jobDate(job.started_at) + ' · 完成 ' + jobDate(job.completed_at), 'meta');
+    const archive = job.result || {};
+    const elapsed = archive.elapsed_ms ?? job.elapsed_ms;
+    const usage = archive.usage ?? archive.known_usage ?? job.usage;
+    const cost = archive.estimated_cost_total ?? job.estimated_cost_total;
+    element(jobDetail, 'p', '当前尝试：耗时 ' + (Number.isFinite(elapsed) ? (elapsed / 1000).toFixed(2) + ' 秒' : '未知') +
+      ' · Token ' + (usage?.total_tokens ?? '未知') + (archive.usage_complete === false && usage ? '（部分已知）' : '') + ' · ' +
+      (cost?.amount != null && cost?.currency && archive.cost_complete !== false ? '估算费用 ' + cost.amount + ' ' + cost.currency : '总费用未知'), 'meta');
+    if (job.error || archive.error) element(jobDetail, 'p', job.error || archive.error, 'note');
+    if (job.recovery_reason) element(jobDetail, 'p', '恢复记录：' + job.recovery_reason, 'meta');
+    if (job.status === 'review' || job.status === 'interrupted') element(jobDetail, 'p', '上次执行已中断，可能有未确认的模型请求。恢复将开启新尝试，可能再次产生费用；不会自动重发。', 'note');
+    const actions = element(jobDetail, 'div', null, 'line job-actions');
+    const validId = typeof job.job_id === 'string' && /^[a-f0-9]{32}$/.test(job.job_id);
+    function action(title, handler) {
+      const b = element(actions, 'button', title);
+      b.type = 'button';
+      b.dataset.mutation = '1';
+      b.disabled = jobBusy || !validId;
+      b.onclick = handler;
+    }
+    if (job.status === 'queued' && job.priority !== 1) action('人工加急', () => mutateJob('expedite', {job_id:job.job_id}));
+    if (['queued','running'].includes(job.status)) action('取消作业', () => mutateJob('cancel', {job_id:job.job_id}, '确认取消此作业？已发出的模型请求可能仍在结束；迟到结果不会覆盖取消状态。'));
+    if (['interrupted','review'].includes(job.status) && Number.isInteger(job.attempt_no) && job.attempt_no >= 1) action('确认恢复执行', () => mutateJob('resume', {job_id:job.job_id, expected_attempt:job.attempt_no, confirmed:true}, '确认重新执行？上次请求可能已经产生费用，恢复可能再次计费。'));
+    if (typeof job.run_id === 'string' && /^[a-f0-9]{32}$/.test(job.run_id)) {
+      const b = element(actions, 'button', '查看关联思考档案');
+      b.onclick = () => { selected = job.run_id; page = 1; load(); };
+    }
+    if (Array.isArray(job.attempts) && job.attempts.length > 1) {
+      element(jobDetail, 'h3', '执行尝试记录');
+      for (const a of job.attempts) {
+        const line = element(jobDetail, 'div', null, 'line');
+        element(line, 'p', '尝试 ' + (a.attempt_no ?? '未知') + ' · ' + jobLabel(a) + ' · ' + jobDate(a.started_at) + (a.recovery_reason ? ' · ' + a.recovery_reason : ''), 'meta');
+        if (typeof a.run_id === 'string' && /^[a-f0-9]{32}$/.test(a.run_id)) {
+          const b = element(line, 'button', '查看尝试档案');
+          b.onclick = () => { selected = a.run_id; page = 1; load(); };
+        }
+      }
+    }
+  }
+  async function loadJobs(rev) {
+    jobsPending = false;
+    if (!jobsEnabled()) return;
+    try {
+      const [state, listing] = await Promise.all([
+        apiGet('page/thinker_job_status'), apiGet('page/thinker_jobs', {page:jobPage})
+      ]);
+      if (rev !== revision) return;
+      const scheduler = state.scheduler || {};
+      jobHealthy = state.enabled === true && scheduler.healthy === true && scheduler.running === true;
+      const counts = state.counts || {};
+      jobStatus.textContent = (jobHealthy ? '调度器运行中' : '调度器不可用／停止派发') +
+        ' · 并发上限 ' + (state.concurrency ?? '未知') + ' · 排队上限 ' + (state.queue_limit ?? '未知') +
+        (jobHealthy ? ' · 执行 ' + ((counts.running || 0) + (counts.cancelling || 0)) + ' · 排队 ' + (counts.queued || 0) : '');
+      const list = Array.isArray(listing.jobs) ? listing.jobs : [];
+      jobsPending = list.some(jobPending) || Number(counts.running || 0) > 0 || Number(counts.queued || 0) > 0 || Number(counts.cancelling || 0) > 0;
+      if (!selectedJob) selectedJob = list[0]?.job_id || '';
+      jobList.replaceChildren();
+      for (const [title, matches] of [['当前运行', j => ['running','cancelling'].includes(j.status)], ['排队任务', j => j.status === 'queued'], ['历史与中断任务', j => !jobPending(j)]]) {
+        const group = element(jobList, 'div', null, 'job-group');
+        element(group, 'h3', title);
+        const rows = list.filter(matches);
+        if (!rows.length) element(group, 'p', '本页暂无记录', 'meta');
+        for (const job of rows) {
+          const b = element(group, 'button', null, 'entry');
+          b.classList.toggle('selected', job.job_id === selectedJob);
+          element(b, 'span', job.question || '连接测试');
+          element(b, 'span', jobLabel(job) + ' · ' + (job.priority === 1 ? '加急' : '普通') + ' · ' + jobDate(job.created_at), 'meta');
+          b.onclick = () => { selectedJob = job.job_id; load(); };
+        }
+      }
+      jobPrev.disabled = jobPage <= 1;
+      jobNext.disabled = !listing.has_more;
+      jobPageLabel.textContent = '第 ' + jobPage + ' 页';
+      const current = selectedJob ? await apiGet('page/thinker_job_detail', {job_id:selectedJob}) : null;
+      if (rev !== revision) return;
+      showJob(current);
+    } catch {
+      if (rev !== revision) return;
+      jobHealthy = false;
+      jobStatus.textContent = '作业状态未确认，请刷新；不会自动提交或恢复。';
+      jobDetail.replaceChildren();
+      jobsPending = true;
+    }
+  }
+  jobRefresh.onclick = load;
+  jobPrev.onclick = () => { if (jobPage > 1) { jobPage--; selectedJob = ''; load(); } };
+  jobNext.onclick = () => { jobNext.disabled = true; jobPage++; selectedJob = ''; load(); };
   async function load() {
     clearTimeout(timer);
     const rev = ++revision;
@@ -399,7 +566,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       config = current;
-      stop.hidden = !Object.hasOwn(config, 'active_run_id') && !config.scope_options;
+      jobMode();
+      await loadJobs(rev);
+      if (rev !== revision) return;
       if (!current.busy) { activeCandidate = ''; activeStatus = ''; stoppedRun = ''; }
       buttonState();
       const list = await apiGet('page/thinker_runs', {page});
@@ -427,7 +596,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
       detail(run);
       buttonState();
-      if (panel.classList.contains('active') && (current.busy || pending(run) || list.runs.some(pending))) {
+      if (panel.classList.contains('active') && (current.busy || pending(run) || list.runs.some(pending) || jobsPending)) {
         timer = setTimeout(load, 1600);
       }
     } catch {
@@ -443,7 +612,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     buttonState();
     try {
       const ticket = await apiPost('page/thinker_probe', {request_id:crypto.randomUUID().replaceAll('-', '')});
-      selected = ticket.run_id;
+      if (jobsEnabled()) { selectedJob = ticket.job_id || ticket.run_id; jobPage = 1; }
+      else selected = ticket.run_id;
       page = 1;
       note.textContent = '已提交连接测试';
       config.busy = true;
@@ -485,14 +655,21 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (selectedFilters === null) return;
       const payload = {system_prompt:prompt.value, question:question.value.trim(), scope_id:scope.value};
       if (chosenScope) payload.filters = selectedFilters;
+      if (jobsEnabled()) payload.priority = Number(priority.value);
       // A lost response may only reuse a request ID for an identical question and filters.
       const {request_id: previousId, ...previousPayload} = retry || {};
       if (!previousId || JSON.stringify(previousPayload) !== JSON.stringify(payload)) {
         retry = {...payload, request_id:crypto.randomUUID().replaceAll('-', '')};
       }
-      const accepted = await apiPost('page/thinker_submit', retry);
-      selected = accepted.run_id;
-      note.textContent = '已受理 · ' + selected;
+      const accepted = await apiPost(jobsEnabled() ? 'page/thinker_job_submit' : 'page/thinker_submit', retry);
+      if (jobsEnabled()) {
+        selectedJob = accepted.job_id;
+        jobPage = 1;
+        note.textContent = '已加入后台作业 · ' + selectedJob + '。关闭页面不会取消。';
+      } else {
+        selected = accepted.run_id;
+        note.textContent = '已受理 · ' + selected;
+      }
       retry = null;
       config.busy = pending(accepted);
       if (config.busy) { activeCandidate = accepted.run_id; activeStatus = accepted.status; }

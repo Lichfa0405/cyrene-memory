@@ -1,0 +1,234 @@
+"""Actual R2.1 execution path, synthetic SQLite and model stubs only."""
+from __future__ import annotations
+import asyncio
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from thinker import build, inference
+
+OWNER = "job-owner"
+SCOPE = {"sources": ["event"], "since": 1, "until": 100,
+         "projects": {"x": ["event:1"]}, "links": {}}
+BODY = {"request_id": "job-1", "question": "synthetic decision?", "scope_id": "selected"}
+FINAL = {"action": "final", "reason": "The source records the choice",
+         "conclusion": "blue", "unknown": "not deployed", "refs": ["event:1"]}
+
+
+class Stub:
+    model = "stub"
+    endpoint = "http://127.0.0.1:1/v1/chat/completions"
+    def __init__(self, events):
+        self.events = events
+    async def complete(self, messages, tools=None, **kw):
+        assert tools is None
+        self.events.append(messages)
+        return {"content": "OK" if len(messages) == 1 else json.dumps(FINAL)}
+
+
+def fixture_db(path):
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE event_stream(id INTEGER PRIMARY KEY,user_id TEXT,created_at REAL,role TEXT,content TEXT);
+        INSERT INTO event_stream VALUES(1,'job-owner',5,'user','blue');
+        INSERT INTO event_stream VALUES(2,'job-owner',6,'user','hidden-sibling-marker');
+        INSERT INTO event_stream VALUES(3,'other',7,'user','hidden-owner-marker');
+        """)
+        db.commit()
+
+
+def settings(enabled=True):
+    return {"enabled": True, "model": "stub", "scopes": {"selected": deepcopy(SCOPE)},
+            "retrieval": {"max_rounds": 0}, "scheduler": {"enabled": enabled}}
+
+
+def claim(app, payload):
+    store = app.scheduler.store
+    record = store.submit(payload["request_id"], payload, payload["fingerprint"], payload["timeout"])
+    claimed = store.claim("test-worker", concurrency=1, lease_seconds=30)
+    assert claimed["job_id"] == record["job_id"]
+    return claimed, store
+
+
+def test_execution_marker_before_call_and_read_only(tmp_path):
+    fixture_db(tmp_path / "cyrene_memory.db")
+    before = sha256((tmp_path / "cyrene_memory.db").read_bytes()).digest()
+    async def exercise():
+        messages = []
+        app = build(tmp_path, OWNER, settings(), {"stub": Stub(messages)})
+        assert app is not None
+        task, store = claim(app, app.prepare_job(BODY))
+        order = []
+        real = store.may_dispatch
+        def marker(job, token):
+            result = real(job, token)
+            order.append(result)
+            assert not messages
+            return result
+        store.may_dispatch = marker
+        await app.execute_job(task, store, asyncio.Event())
+        assert order == [True] and len(messages) == 1
+        assert "hidden-sibling-marker" not in str(messages)
+        assert "hidden-owner-marker" not in str(messages)
+        assert app.archive.read(task["run_id"])["status"] == "completed"
+        assert app.job_id is None and app.active_attempts == []
+        await app.close()
+    asyncio.run(exercise())
+    assert sha256((tmp_path / "cyrene_memory.db").read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize("change", ["grant", "model", "budget", "timeout", "tamper"])
+def test_execution_config_change_fails_closed(tmp_path, change):
+    fixture_db(tmp_path / "cyrene_memory.db")
+    async def exercise():
+        messages = []
+        app = build(tmp_path, OWNER, settings(), {"stub": Stub(messages)})
+        task, store = claim(app, app.prepare_job(BODY))
+        if change == "grant":
+            app.scopes["selected"]["projects"]["x"].append("event:2")
+        elif change == "model":
+            app.clients[0][1].endpoint = "http://127.0.0.1:2/v1/chat/completions"
+        elif change == "budget":
+            app.budget["max_rounds"] = 1
+        elif change == "timeout":
+            app.timeout += 1
+        else:
+            task["payload"]["question"] = "tampered question"
+        await app.execute_job(task, store, asyncio.Event())
+        result = app.archive.read(task["run_id"])
+        assert result["error_code"] == "job_authority_changed"
+        assert result["status"] == "failed"
+        assert messages == []
+        await app.close()
+    asyncio.run(exercise())
+
+
+def test_marker_rejection_blocks_send(tmp_path):
+    fixture_db(tmp_path / "cyrene_memory.db")
+    async def exercise():
+        messages = []
+        app = build(tmp_path, OWNER, settings(), {"stub": Stub(messages)})
+        task, store = claim(app, app.prepare_job(BODY))
+        store.may_dispatch = lambda *args: False
+        await app.execute_job(task, store, asyncio.Event())
+        assert messages == []
+        assert app.archive.read(task["run_id"])["status"] == "failed"
+        await app.close()
+    asyncio.run(exercise())
+
+
+def test_marker_runs_before_fallback_and_revocation_blocks_send():
+    async def exercise():
+        events = []
+        class ModelError(Exception):
+            info = {"http_status": 503}
+        class Primary(Stub):
+            async def complete(self, *args, **kw):
+                events.append(("send", "primary"))
+                raise ModelError()
+        class Backup(Stub):
+            async def complete(self, *args, **kw):
+                events.append(("send", "backup"))
+                return {"content": "OK"}
+        def marker(alias):
+            events.append(("marker", alias))
+            return alias == "primary"
+        attempts = []
+        import time
+        with pytest.raises(RuntimeError, match="dispatch denied"):
+            await inference.invoke([("primary", Primary(events)), ("backup", Backup(events))],
+                                   {}, [], attempts, False, time.monotonic() + 2, before_dispatch=marker)
+        assert events == [("marker", "primary"), ("send", "primary"), ("marker", "backup")]
+        assert len(attempts) == 1
+    asyncio.run(exercise())
+
+
+def test_scheduler_off_uses_original_manual_path(tmp_path):
+    fixture_db(tmp_path / "cyrene_memory.db")
+    async def exercise():
+        messages = []
+        app = build(tmp_path, OWNER, settings(False), {"stub": Stub(messages)})
+        assert app is not None and app.scheduler is None
+        assert await app.request("GET", "job_status", {}, None) == {"enabled": False}
+        result = await app.request("POST", "submit", {}, BODY)
+        await app.active
+        assert app.archive.read(result["run_id"])["status"] == "completed"
+        assert len(messages) == 1
+        await app.close()
+    asyncio.run(exercise())
+
+
+def test_localchat_enabled_legacy_routes_and_bridge_remain_available(tmp_path, monkeypatch):
+    """The authenticated dashboard handler executes background work outside chat lock.
+
+    Existing HTTP tests exercise the same handler and token boundary; the
+    independent R2.1 acceptance covers actual HTTP client disconnects.
+    """
+    from standalone import LocalChat, PAGE_API_PREFIX
+    monkeypatch.delenv("CYRENE_MODEL_API_KEY", raising=False)
+    token = "r21" + "z" * 40
+    monkeypatch.setenv("CYRENE_ASTRBOT_BRIDGE_TOKEN", token)
+    cfg = {
+        "owner_user_id": OWNER,
+        "models": {"default": {"model": "fixture", "base_url": "http://127.0.0.1:1/v1"}},
+        "memory": {"reflection": {"enabled": False}, "embedding": {"enabled": False},
+                   "memory_injection": {"enabled": False}, "core_shadow_enable": False,
+                   "core_recall_pilot_enable": False},
+        "astrbot_bridge": {"enabled": True, "platform_id": "test-instance", "sender_id": OWNER},
+        "thinker": {**settings(), "model": "default"},
+    }
+    prefix = PAGE_API_PREFIX + "/thinker_"
+    async def exercise():
+        calls = []
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def stalled(self, messages, tools=None, **kwargs):
+            calls.append(messages)
+            if len(messages) == 1:
+                return {"content": "OK"}
+            entered.set()
+            await release.wait()
+            return {"content": json.dumps(FINAL)}
+        monkeypatch.setattr(sys.modules[LocalChat.__module__].ChatModel, "complete", stalled)
+        chat = LocalChat(tmp_path, cfg)
+        assert chat.thinker is not None
+        chat.start()
+        async def dashboard(method, suffix, params={}, data=None):
+            return await chat.dashboard(method, prefix + suffix, params, data)
+        async def wait_result(run_id):
+            while True:
+                result = await dashboard("GET", "result", {"run_id": run_id})
+                if result["status"] not in {"accepted", "running"}:
+                    return result
+                await asyncio.sleep(.01)
+        try:
+            with sqlite3.connect(tmp_path / "cyrene_memory.db") as db:
+                db.execute("INSERT INTO event_stream(id,user_id,role,content,created_at) VALUES(1,?,'user','blue',5)", (OWNER,))
+                db.commit()
+            submitted = await dashboard("POST", "submit", data=BODY)
+            await asyncio.wait_for(entered.wait(), 3)
+            assert len(calls) == 1
+            assert (await dashboard("POST", "submit", data=BODY))["run_id"] == submitted["run_id"]
+            assert (await dashboard("GET", "status"))["active_run_id"] == submitted["run_id"]
+            stats = await asyncio.wait_for(chat.dashboard("GET", PAGE_API_PREFIX + "/stats", {}, None), 2)
+            assert "tasks" in stats and not release.is_set()
+            prepared = await asyncio.wait_for(chat.astrbot_memory({
+                "platform_id": "test-instance", "sender_id": OWNER, "session_id": "s-demo",
+                "action": "prepare", "text": "synthetic ordinary bridge turn",
+            }), 2)
+            assert "prefix" in prepared and not release.is_set()
+            release.set()
+            result = await asyncio.wait_for(wait_result(submitted["run_id"]), 5)
+            assert result["status"] == "completed" and result["sources"][0]["ref"] == "event:1"
+            probe = await dashboard("POST", "probe", data={"request_id": "probe"})
+            assert (await asyncio.wait_for(wait_result(probe["run_id"]), 5))["status"] == "completed"
+            assert len(calls) == 2
+        finally:
+            release.set()
+            await chat.close()
+    asyncio.run(exercise())

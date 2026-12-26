@@ -1,0 +1,30 @@
+{
+  "jobs": [
+    {
+      "question": "first",
+      "status": "completed"
+    },
+    {
+      "question": "normal",
+      "status": "completed"
+    },
+    {
+      "question": "urgent",
+      "status": "completed"
+    },
+    {
+      "question": "cancelled",
+      "status": "cancelled"
+    }
+  ],
+  "model_order": [
+    "synthetic first",
+    "synthetic urgent",
+    "synthetic second"
+  ],
+  "synthetic_model_calls": 3,
+  "paid_api_calls": 0,
+  "memory_unchanged": true,
+  "duplicate_same_job_id": true,
+  "dashboard_token_required": true
+}
