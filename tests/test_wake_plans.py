@@ -323,3 +323,84 @@ def test_halted_scheduler_will_not_publish_overdue_wake(tmp_path):
     recovered = make(tmp_path)
     tick(recovered, 110)
     assert recovered.store.stats() == {"queued": 1}
+
+
+@pytest.mark.parametrize("disappears", [True, False])
+def test_nightly_uses_executed_snapshot(tmp_path, disappears):
+    calls = []
+    s = make(tmp_path, model=Stub(calls))
+    s.planner.create(DAILY)
+    tick(s, 60)
+    with sqlite3.connect(s.thinker.source) as db:
+        original = db.execute("SELECT * FROM event_stream WHERE id=1").fetchone()
+        if disappears:
+            db.execute("DELETE FROM event_stream WHERE id=1")
+        else:
+            db.execute("UPDATE event_stream SET content='replacement' WHERE id=1")
+    result = run_one(s)
+    assert result["status"] == ("insufficient" if disappears else "completed")
+    tick(s, 86460)
+    assert s.planner.listing()["history"][0]["action"] == ("empty" if disappears else "unchanged")
+    s = make(tmp_path, model=Stub(calls))
+    with sqlite3.connect(s.thinker.source) as db:
+        db.execute("INSERT OR REPLACE INTO event_stream VALUES(?,?,?,?,?)", original)
+    tick(s, 172860)
+    assert run_one(s)["status"] == "completed"
+    assert len(calls) == (1 if disappears else 2)
+
+
+def test_resume_cancelled_before_claim_keeps_future_phase(tmp_path):
+    s = make(tmp_path)
+    plan = s.planner.create(dict(ONCE, kind="interval", interval_seconds=60, max_runs=4))
+    tick(s, 60)
+    first = s.store.list()[0]["job_id"]
+    s.store.cancel(first)
+    tick(s, 125)
+    assert s.planner.listing()["plans"][0]["status"] == "paused"
+    resumed = s.planner.control(dict(plan_id=plan["plan_id"], action="resume"))
+    assert resumed["due_at"] == NOW + 180
+    tick(s, 179)
+    assert len(s.store.list()) == 1
+    tick(s, 180)
+    assert run_one(s)["status"] == "completed"
+    assert s.store.get(first)["status"] == "cancelled"
+    assert any(w["job_id"] == first for w in s.planner.listing()["history"])
+
+
+def test_expired_offer_releases_capacity_and_stays_visible(tmp_path):
+    class Model(Stub):
+        async def complete(self, messages, **kwargs):
+            return reply()
+    s = make(tmp_path, model=Model([]), proposals=True)
+    s.planner.create(ONCE)
+    tick(s, 60)
+    run_one(s)
+    tick(s, 61)
+    offer = s.planner.listing()["plans"][0]
+    assert offer["status"] == "proposed"
+    for n in range(99):
+        s.planner.create(dict(ONCE, request_id=f"future-{n}", due_at=NOW + 5000000))
+    new = dict(ONCE, request_id="new", due_at=NOW + 5000000)
+    with pytest.raises(ValueError, match="上限"):
+        s.planner.create(new)
+    s.store.clock = lambda: offer["due_at"]
+    assert s.planner.create(new)["status"] == "active"
+    assert offer in s.planner.listing()["plans"]
+    with pytest.raises(ValueError, match="过期"):
+        s.planner.control(dict(plan_id=offer["plan_id"], action="approve"))
+
+
+def test_full_queue_rotates_checks_without_consuming_due_jobs(tmp_path):
+    s = make(tmp_path, limit=1)
+    pid = s.planner.create(DAILY)["plan_id"]
+    tick(s, 60)
+    run_one(s)
+    for n in range(20):
+        s.planner.create(dict(ONCE, request_id=f"waiting-{n}", due_at=NOW + 120))
+    tick(s, 120)
+    for t in range(86460, 86463):
+        tick(s, t)
+    assert len(s.store.list()) == 2
+    assert any(w["plan_id"] == pid and w["action"] == "unchanged"
+               for w in s.planner.listing()["history"])
+    assert sum(p["status"] == "active" for p in s.planner.listing()["plans"]) == 20

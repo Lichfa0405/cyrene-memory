@@ -39,5 +39,10 @@ def fingerprint(thinker, payload: dict) -> str | None:
 
     # Use the same wire projection for both protocols. Raw versions may
     # change solely because a secret hidden by the redactor was rotated.
+    return wire_digest(thinker, messages)
+
+
+def wire_digest(thinker, messages):
+    """Use the same first-round projection at scan and execution time."""
     visible = json.loads(messages[-1]["content"])["evidence"]
     return thinker._digest(visible) if visible else None

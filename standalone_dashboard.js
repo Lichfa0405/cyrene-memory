@@ -567,7 +567,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         control('reject', '拒绝');
       }
       if (plan.status === 'active') control('pause', '暂停');
-      if (plan.status === 'paused') control('resume', '恢复', '恢复计划？已过期的计划会尽快检查一次。');
+      if (plan.status === 'paused') control('resume', '恢复', '恢复计划？若上次作业在领取前已取消，将从下个未来周期继续。其他已到期计划会尽快检查一次。');
       if (['active','paused'].includes(plan.status)) control('cancel', '取消计划', '停止后续唤醒？已入队作业仍会继续。');
       jobLink(row, plan.last_job_id);
     }

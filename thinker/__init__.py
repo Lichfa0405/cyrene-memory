@@ -78,6 +78,7 @@ class Thinker:
         self.scheduler = None
         self.before_dispatch = before_dispatch
         self.dispatch_blocked = None
+        self.scheduled = False
         self.allow_followup = False
         self.source = directory / "cyrene_memory.db"
         self.guard = asyncio.Lock()
@@ -208,7 +209,8 @@ class Thinker:
         # Only the server-authored job source carries this capability.
         # A client-supplied request ID or system prompt never enables it.
         planner = getattr(self.scheduler, "planner", None)
-        worker.allow_followup = (claim.get("source") == "schedule"
+        worker.scheduled = claim.get("source") == "schedule"
+        worker.allow_followup = (worker.scheduled
                                  and getattr(planner, "proposals_enabled", False) is True)
         worker.dispatch_blocked = dispatch_blocked
         worker.job_id = run_id
@@ -380,6 +382,7 @@ class Thinker:
         # A retrieval decision and its following synthesis share the original
         # per-job call and wall-clock limits. Fallback remains the existing
         # single switch within a logical invocation; never an extra round.
+        initial_digest = None
         logical_calls = 0
         call_limit = self.budget["max_rounds"] + 1 if modern else 1
         final_synthesis_entered = False
@@ -419,6 +422,8 @@ class Thinker:
                 if status != "running" and not details.get("retrieval_stop_reason"):
                     details["retrieval_stop_reason"] = fields.get("stop_reason") or status
             details.update(fields)
+            if initial_digest and attempts and status in ("completed", "insufficient"):
+                details["initial_evidence_digest"] = initial_digest
             try:
                 return await asyncio.to_thread(self.archive.transition, key, status, **sanitize_payload(details))
             except Exception:
@@ -486,6 +491,9 @@ class Thinker:
                     payload[0]["content"] = prompt + "\n" + payload[0]["content"]
                 # question, quotes and prompt were filtered before JSON encoding.
                 # Do not regex-filter serialized JSON (it may corrupt escapes).
+            if self.scheduled and not probe:
+                from .wake_evidence import wire_digest
+                initial_digest = wire_digest(self, payload)
             while True:
                 if stopped():
                     if not cancelled.is_set() and not self.closed:

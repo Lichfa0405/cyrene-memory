@@ -45,6 +45,7 @@ class Planner:
         self.proposals_enabled = proposals
         self.task = None
         self.stop = asyncio.Event()
+        self._scan_offset = 0
         self.error = ""
         with self.connection(write=True) as db:
             for sql in _SCHEMA:
@@ -80,8 +81,9 @@ class Planner:
     def listing(self):
         with self.connection() as db:
             plans = db.execute("""SELECT * FROM thinker_plans WHERE owner=?
-                ORDER BY status IN ('active','paused','proposed') DESC,rowid DESC LIMIT 150""",
-                               (self.owner,))
+                ORDER BY (status IN ('active','paused') OR (status='proposed' AND due_at>?))
+                DESC,rowid DESC LIMIT 150""",
+                               (self.owner, self.store.clock()))
             history = db.execute("""SELECT w.plan_id,w.due_at,w.action,w.at,w.job_id,j.status
                 FROM thinker_wakes w LEFT JOIN thinker_jobs j ON j.owner=w.owner AND j.job_id=w.job_id
                 WHERE w.owner=? ORDER BY w.rowid DESC LIMIT 100""", (self.owner,))
@@ -94,6 +96,12 @@ class Planner:
             raise ValueError("唤醒计划缺少参数")
         with self.connection(write=True) as db:
             return self._public(self._create(db, data))
+
+    def _occupied(self, db, now):
+        # Retain expired suggestions for audit, but release their slots.
+        return db.execute("""SELECT count(*) FROM thinker_plans WHERE owner=?
+            AND (status IN ('active','paused') OR (status='proposed' AND due_at>?))""",
+            (self.owner, now)).fetchone()[0]
 
     def _create(self, db, data, parent=None):
         due, interval, count = (data[k] for k in ("due_at", "interval_seconds", "max_runs"))
@@ -119,9 +127,7 @@ class Planner:
         now = self.store.clock()
         if not now < due <= now + 366 * 86400:
             raise ValueError("请指定未来一年内的时间")
-        n = db.execute("""SELECT count(*) FROM thinker_plans WHERE owner=?
-                          AND status IN ('active','paused','proposed')""", (self.owner,)).fetchone()[0]
-        if n >= 100:
+        if self._occupied(db, now) >= 100:
             raise ValueError("计划已达上限")
         plan_id = uuid4().hex
         db.execute("""INSERT INTO thinker_plans(plan_id,owner,key,digest,body,grant,kind,reason,
@@ -146,8 +152,22 @@ class Planner:
                 raise ValueError("计划状态已变化")
             if action == "approve" and (not self.proposals_enabled or row["due_at"] <= self.store.clock()):
                 raise ValueError("建议过期或未启用")
+            # A backward clock step could make previously expired suggestions
+            # eligible again after their capacity was assigned to human plans.
+            if action == "approve" and self._occupied(db, self.store.clock()) > 100:
+                raise ValueError("计划已达上限")
             if status == "active":
                 self._prepare(row)
+            if action == "resume" and row["last_job_id"] and row["interval_seconds"]:
+                previous = self.store._row(db, row["last_job_id"])
+                if previous["status"] == "cancelled" and previous["attempt_no"] == 0:
+                    # Only a never-claimed cancellation can be acknowledged here.
+                    # Retain the original job link in thinker_wakes for audit.
+                    due, step = row["due_at"], row["interval_seconds"]
+                    due += max(0, (int(self.store.clock()) - due) // step + 1) * step
+                    db.execute("""UPDATE thinker_plans SET last_job_id=NULL,due_at=?
+                                  WHERE owner=? AND plan_id=?""", (due, self.owner, row["plan_id"]))
+                    row = self._row(db, row["plan_id"])
             db.execute("UPDATE thinker_plans SET status=?,revision=revision+1 WHERE plan_id=?",
                        (status, row["plan_id"]))
             self._log(db, row, {"approve": "approved", "reject": "rejected", "resume": "resumed",
@@ -172,10 +192,10 @@ class Planner:
         state = "paused" if paused else ("active" if left else "completed")
         self._log(db, row, action, job_id)
         db.execute("""UPDATE thinker_plans SET status=?,due_at=?,remaining=?,revision=revision+1,
-            last_job_id=coalesce(?,last_job_id),last_digest=coalesce(?,last_digest) WHERE plan_id=?""",
+            last_job_id=coalesce(?,last_job_id),last_digest=? WHERE plan_id=?""",
             (state, row["due_at"] if paused else due, left, job_id, digest, row["plan_id"]))
 
-    def _due(self, row):
+    def _due(self, row, *, scan_only=False):
         # Never hold the archive lock over business database reads.
         outcome, digest = "", None
         try:
@@ -193,21 +213,29 @@ class Planner:
                     or current["due_at"] > self.store.clock() or self.scheduler.closed
                     or not self.scheduler.healthy or self.scheduler.error):
                 return
+            processed = None
             if not outcome and row["last_job_id"]:
                 prior = self.store._row(db, row["last_job_id"])
                 if prior["status"] in ("running", "queued", "cancelling"):
                     outcome = "skipped_active"
                 elif prior["status"] not in ("completed", "insufficient"):
                     outcome = "blocked"
+                elif row["kind"] == "nightly":
+                    # A queued snapshot is not proof the model ever saw it.
+                    record = db.execute("""SELECT details FROM thinker_runs
+                        WHERE owner=? AND run_id=? AND status=?""",
+                        (self.owner, prior["run_id"], prior["status"])).fetchone()
+                    if record:
+                        processed = json.loads(record["details"]).get("initial_evidence_digest")
             if not outcome and row["kind"] == "nightly":
                 if digest is None:
                     outcome = "empty"
-                elif digest == row["last_digest"]:
+                elif digest == processed:
                     outcome = "unchanged"
             if outcome:
-                self._advance(db, row, outcome)
+                self._advance(db, row, outcome, digest=processed)
                 return
-            if self.store._queued_count(db) >= self.store.queue_limit:
+            if scan_only or self.store._queued_count(db) >= self.store.queue_limit:
                 return
             request = "wake_" + uuid4().hex
             # Keep the exact verified grant. Only the unique execution ID
@@ -217,7 +245,7 @@ class Planner:
             payload["fingerprint"] = self.thinker._digest(payload)
             job = self.store._insert(db, request, payload["fingerprint"], _dump(payload),
                                      payload["timeout"], "schedule", "think", 0)
-            self._advance(db, row, "queued", job["job_id"], digest)
+            self._advance(db, row, "queued", job["job_id"], processed)
 
     def _propose(self):
         # Only terminal, cited scheduled results can offer a pending suggestion.
@@ -258,10 +286,17 @@ class Planner:
         if self.proposals_enabled:
             self._propose()
         with self.connection() as db:
+            # Rotate only while saturated. As soon as capacity returns,
+            # restart at the oldest due slot, preserving normal queue order.
+            full = self.store._queued_count(db) >= self.store.queue_limit
+            if not full:
+                self._scan_offset = 0
             rows = db.execute("""SELECT * FROM thinker_plans WHERE owner=? AND status='active'
-                AND due_at<=? ORDER BY due_at,rowid LIMIT 16""", (self.owner,self.store.clock())).fetchall()
+                AND due_at<=? ORDER BY due_at,rowid LIMIT 16 OFFSET ?""",
+                (self.owner, self.store.clock(), self._scan_offset)).fetchall()
+            self._scan_offset = self._scan_offset + 16 if full and len(rows) == 16 else 0
         for row in rows:
-            self._due(row)
+            self._due(row, scan_only=full)
 
     async def request(self, method, name, data):
         scheduler = self.scheduler
