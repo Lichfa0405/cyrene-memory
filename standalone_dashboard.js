@@ -61,19 +61,34 @@ window.addEventListener('DOMContentLoaded', async () => {
     p {line-height:1.8}
     .meta {font-size:12px;color:#b7adc9;overflow-wrap:anywhere}
     blockquote {border-left:2px solid #88709e;padding:5px 12px;margin:5px 0 12px;color:#d6cce3}
-    button,select,textarea {font:inherit;color:inherit;border:1px solid #574766;background:var(--bg);border-radius:7px;padding:7px 12px;max-width:100%}
+    button,select,textarea,input[type="datetime-local"] {font:inherit;color:inherit;border:1px solid #574766;background:var(--bg);border-radius:7px;padding:7px 12px;max-width:100%}
     button,select {cursor:pointer}
     button:hover:enabled,select:hover,.entry.selected {border-color:var(--accent)}
     :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
     button:disabled {cursor:default;opacity:.5}
     button.primary {background:var(--accent);color:#241a31;font-weight:600;padding:8px 20px}
     textarea {width:100%;display:block;margin:14px 0;resize:vertical;min-height:90px}
+    fieldset {border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:12px;min-width:0}
+    fieldset legend {padding:0 5px;font-size:12px;color:var(--accent)}
+    .fields {display:grid;gap:9px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}
+    .fields label {display:grid;gap:4px;min-width:0;font-size:12px}
+    .fields select,.fields input {min-width:0;width:100%;font-size:12px}
+    .source-list {display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:5px}
+    .source-list label {display:flex;align-items:center;gap:4px;font-size:12px}
+    .source-list input {accent-color:var(--accent)}
+    .range-hint {margin-top:8px}
+    .trace-row {border-top:1px solid var(--border);padding:8px 0}
+    .trace-row p {font-size:12px}
+    details.evidence {border:1px solid var(--border);padding:8px 10px;border-radius:8px;margin:6px 0}
+    details.evidence summary {cursor:pointer;font-size:12px;overflow-wrap:anywhere;line-height:1.6}
+    details.evidence blockquote {margin-bottom:4px}
     .entry {width:100%;display:block;text-align:left;margin:10px 0;background:#191421}
     .entry span {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .entry.selected {background:#30253e}
     .note {margin-top:10px;color:#efc792}
     .note:empty {display:none}
     @media (max-width:760px){.grid {grid-template-columns:minmax(0,1fr)} form,article,aside {padding:14px}}
+    @media (max-width:450px){.fields {grid-template-columns:minmax(0,1fr)}}
   `);
   const grid = element(root, 'div', null, 'grid');
   const left = element(grid, 'section');
@@ -102,7 +117,114 @@ window.addEventListener('DOMContentLoaded', async () => {
   scope.setAttribute('aria-label', '材料范围');
   for (const id of config.scopes) element(scope, 'option', id).value = id;
   if (!scope.length) element(scope, 'option', '暂无可用材料').value = '';
-  const submit = element(controls, 'button', '开始思考', 'primary');
+  const bounds = element(form, 'fieldset');
+  element(bounds, 'legend', '检索范围（仅在授权内缩小）');
+  const sourceList = element(bounds, 'div', null, 'source-list');
+  sourceList.setAttribute('role', 'group');
+  sourceList.setAttribute('aria-label', '来源');
+  const fields = element(bounds, 'div', null, 'fields');
+  function field(title, tag, type) {
+    const wrap = element(fields, 'label');
+    element(wrap, 'span', title);
+    const node = element(wrap, tag);
+    if (type) node.type = type;
+    return node;
+  }
+  const project = field('授权项目', 'select');
+  const since = field('起始时间', 'input', 'datetime-local');
+  const until = field('截止时间', 'input', 'datetime-local');
+  since.step = until.step = '1';
+  const rangeHint = element(bounds, 'p', '', 'meta range-hint');
+  const limitHint = element(bounds, 'p', '', 'meta range-hint');
+  const filterHint = element(bounds, 'p', '', 'note');
+  filterHint.setAttribute('role', 'status');
+  const sourceNames = new Map(Object.entries({
+    event:'原始事件', l0:'L0 画像', l1:'L1 工作记忆', l2:'L2 长期经历',
+    task:'当前任务', relationship:'关系状态'
+  }));
+  let chosenScope = null;
+  function optionFor(id) {
+    return config.scope_options && Object.hasOwn(config.scope_options, id) ? config.scope_options[id] : null;
+  }
+  function epochLabel(seconds) {
+    if (typeof seconds !== 'number') return '未指定';
+    const value = new Date(seconds * 1000);
+    return Number.isFinite(value.getTime()) ? value.toLocaleString('zh-CN', {hour12:false}) : '未指定';
+  }
+  function setupScope() {
+    chosenScope = optionFor(scope.value);
+    bounds.hidden = !chosenScope;
+    since.value = until.value = '';
+    sourceList.replaceChildren();
+    project.replaceChildren();
+    filterHint.textContent = '';
+    if (!chosenScope) return;
+    for (const key of chosenScope.sources || []) {
+      if (!sourceNames.has(key)) continue;
+      const label = element(sourceList, 'label');
+      const box = element(label, 'input');
+      box.type = 'checkbox';
+      box.value = key;
+      box.checked = true;
+      element(label, 'span', sourceNames.get(key));
+    }
+    element(project, 'option', '全部已授权项目').value = '';
+    for (const id of chosenScope.projects || []) {
+      if (typeof id === 'string') element(project, 'option', id).value = id;
+    }
+    rangeHint.textContent = '授权时间（本地时间）：' + epochLabel(chosenScope.since) + ' ～ ' + epochLabel(chosenScope.until) +
+      '。留空沿用授权边界。';
+    project.disabled = project.options.length <= 1;
+    const limits = config.limits;
+    limitHint.textContent = limits ? '上限：追加 ' + limits.max_rounds + ' 轮 · ' + limits.max_items +
+      ' 条材料 · ' + limits.max_chars + ' 字符' : '';
+  }
+  function scopeFingerprint(value) {
+    return value ? JSON.stringify({
+      sources:[...(value.sources || [])].sort(), projects:[...(value.projects || [])].sort(),
+      since:value.since, until:value.until
+    }) : '';
+  }
+  function filters() {
+    const current = optionFor(scope.value);
+    if (scopeFingerprint(current) !== scopeFingerprint(chosenScope)) {
+      bounds.hidden = false;
+      filterHint.textContent = '材料授权已变化，请刷新页面后重新选择。';
+      return null;
+    }
+    if (!chosenScope) return {};
+    if (!current || !Array.isArray(current.sources)) {
+      filterHint.textContent = '材料授权已变化，请刷新页面后重新选择。';
+      return null;
+    }
+    const sources = Array.from(sourceList.querySelectorAll('input:checked'), n => n.value);
+    const start = since.value ? new Date(since.value).getTime() / 1000 : current.since;
+    const end = until.value ? new Date(until.value).getTime() / 1000 : current.until;
+    if (!sources.length || sources.some(key => !current.sources.includes(key))) {
+      filterHint.textContent = '请至少选择一种仍获授权的来源。';
+      return null;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < current.since || end > current.until || start > end) {
+      filterHint.textContent = '起止时间必须位于授权范围内且先后顺序正确。';
+      return null;
+    }
+    if (project.value && !(current.projects || []).includes(project.value)) {
+      filterHint.textContent = '所选项目不再授权，请刷新页面后重新选择。';
+      return null;
+    }
+    filterHint.textContent = '';
+    const result = {sources};
+    if (project.value) result.project = project.value;
+    if (since.value) result.since = start;
+    if (until.value) result.until = end;
+    return result;
+  }
+  setupScope();
+  const actionRow = element(form, 'div', null, 'line');
+  const submit = element(actionRow, 'button', '开始思考', 'primary');
+  const stop = element(actionRow, 'button', '停止思考');
+  stop.type = 'button';
+  stop.hidden = !Object.hasOwn(config, 'active_run_id') && !config.scope_options;
   const note = element(form, 'p', '', 'note');
   note.setAttribute('role', 'status');
   const result = element(left, 'article');
@@ -119,20 +241,36 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   const labels = new Map(Object.entries({
     accepted:'已受理', running:'思考中', completed:'已完成', insufficient:'依据不足',
-    interrupted:'已中断', failed:'失败', timed_out:'已超时'
+    interrupted:'已中断', failed:'失败', timed_out:'已超时', cancelled:'已停止', canceled:'已停止'
   }));
   const label = run => labels.get(run.status) || '状态未知';
   const pending = run => ['accepted','running'].includes(run?.status);
   const date = run => new Date(run.created_at).toLocaleString('zh-CN', {hour12:false});
   let selected = '', page = 1, timer, revision = 0, sending = false;
   let retry = null;
+  let stopping = false, stoppedRun = '';
+  let activeCandidate = '', activeStatus = '';
+  let displayedRun = '';
+  const authScopes = () => Array.isArray(config.scopes) ? config.scopes : [];
+  const stoppable = () => {
+    const id = config.active_run_id || activeCandidate;
+    const state = config.active_run_status || (id === activeCandidate ? activeStatus : '');
+    return config.busy && id && !['completed','insufficient','failed','timed_out','interrupted','cancelled','canceled'].includes(state) ? id : '';
+  };
 
   function buttonState() {
-    probe.disabled = sending || config.busy;
-    submit.disabled = sending || config.busy || !scope.value || !question.value.trim();
+    probe.disabled = sending || stopping || config.busy;
+    stop.disabled = sending || stopping || !stoppable() || stoppedRun === stoppable();
+    submit.disabled = sending || stopping || config.busy || !authScopes().includes(scope.value) || !question.value.trim() || filters() === null;
+    scope.disabled = sending;
+    stop.textContent = stopping ? '正在请求停止…' : '停止思考';
     submit.textContent = sending ? '提交中…' : config.busy ? '正在处理' : '开始思考';
   }
   function detail(run) {
+    const expanded = displayedRun === run?.run_id ? new Set(Array.from(
+      result.querySelectorAll('details.evidence[open]'), node => node.dataset.evidenceId
+    )) : new Set();
+    displayedRun = run?.run_id || '';
     result.replaceChildren();
     if (!run) {
       element(result, 'p', '提交问题后，可在这里查看结论和原文依据。', 'meta');
@@ -154,19 +292,99 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (a.estimated_cost) line.push('估算 ' + a.estimated_cost.amount + ' ' + a.estimated_cost.currency);
       element(result, 'p', line.join(' · '), 'meta');
     }
+    if (run.usage_complete !== undefined || run.cost_complete !== undefined) {
+      element(result, 'h3', '本次思考总用量');
+      const u = run.usage || run.known_usage;
+      element(result, 'p', (run.usage_complete === true ? '全部已知' : '部分已知／总量未确认') +
+        ' · 输入 ' + (u?.prompt_tokens ?? '未知') + ' / 输出 ' + (u?.completion_tokens ?? '未知') +
+        ' / 合计 ' + (u?.total_tokens ?? '未知') + ' tokens', 'meta');
+      const cost = run.estimated_cost_total;
+      const costs = Object.entries(run.estimated_costs || {}).filter(([currency, amount]) =>
+        /^[A-Z]{3}$/.test(currency) && typeof amount === 'string' && /^[0-9]+(?:\.[0-9]+)?$/.test(amount));
+      element(result, 'p', cost ? '估算总费用 ' + cost.amount + ' ' + cost.currency :
+        costs.length ? (run.cost_complete ? '分币种估算 ' : '仅已知估算 ') + costs.map(([c,a]) => a + ' ' + c).join(' · ') :
+        '总费用未知', 'meta');
+    }
+    const actual = run.actual_scope;
+    if (actual && typeof actual === 'object') {
+      element(result, 'h3', '实际查询范围');
+      const names = Array.isArray(actual.sources) ? actual.sources.map(s => sourceNames.get(s) || s) : [];
+      const projects = Array.isArray(actual.projects) ? actual.projects.filter(p => typeof p === 'string').join(' / ') : '';
+      element(result, 'p', [names.join(' / '), actual.project || projects || '授权内', epochLabel(actual.since) + ' ～ ' + epochLabel(actual.until)].filter(Boolean).join(' · '), 'meta');
+    }
+    if (Array.isArray(run.retrieval_log)) {
+      element(result, 'h3', '检索过程');
+      if (!run.retrieval_log.length) element(result, 'p', '暂无检索记录', 'meta');
+      for (const entry of run.retrieval_log) {
+        const trace = element(result, 'div', null, 'trace-row');
+        element(trace, 'p', (entry.round === 0 ? '初始检索' : '追加第 ' + (entry.round ?? '未知') + ' 轮') +
+          ' · 命中 ' + (entry.matched ?? '未知') + ' 条 · 新增 ' + (entry.added ?? '未知') + ' 条', 'meta');
+        const query = entry.query;
+        if (query && typeof query === 'object' && Object.keys(query).length) {
+          // Display only recognized query fields; never render arbitrary markup or server internals.
+          const labels = {keyword:'关键词', keywords:'关键词', source:'来源', sources:'来源',
+            source_id:'编号', source_ids:'编号', refs:'编号', related_to:'原文回查', from_ref:'原文回查',
+            since:'起始', until:'截止', project:'项目'};
+          for (const [key, title] of Object.entries(labels)) {
+            const value = query[key];
+            if (value == null) continue;
+            const shown = Array.isArray(value) && value.every(v => typeof v === 'string') ? value.join(' / ') :
+              typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+            if (shown) element(trace, 'p', title + '：' + shown, 'meta');
+          }
+        }
+      }
+      if (run.additional_rounds != null || run.evidence_chars != null) {
+        element(result, 'p', '追加轮数 ' + (run.additional_rounds ?? '未知') + ' · 证据字符 ' +
+          (run.evidence_chars ?? '未知'), 'meta');
+      }
+      const stopReasons = new Map(Object.entries({
+        final:'已完成结论', model_uncertain:'证据不足', no_new_evidence:'无新增证据',
+        duplicate_query:'重复查询', round_limit:'检索轮数达到上限', evidence_budget:'材料预算达到上限',
+        timeout:'超时', cancelled:'已停止'
+      }));
+      if (run.stop_reason) element(result, 'p', '检索结束：' + (stopReasons.get(run.stop_reason) || run.stop_reason), 'meta');
+    }
     if (pending(run)) element(result, 'p', '可以继续聊天，稍后再查看这份档案。');
+    if (run.conclusion) element(result, 'p', '下列结论与建议为模型分析，不等同于原始记录或已核实事实。', 'meta');
     for (const [title, value] of [['结论',run.conclusion],['依据',run.reason],['待确认',run.unknown],['未完成原因',run.error]]) {
       if (!value) continue;
       element(result, 'h3', title);
       element(result, 'p', value);
     }
-    if (run.sources?.length) {
-      element(result, 'h3', '原文引用');
-      for (const source of run.sources) {
-        element(result, 'p', source.ref, 'meta');
-        element(result, 'blockquote', source.quote);
+    for (const [title, values] of [['发现的冲突',run.conflicts],['建议',run.advice],['待验证假设',run.hypotheses]]) {
+      if (typeof values === 'string' && values) {
+        element(result, 'h3', title);
+        element(result, 'p', values);
+      } else if (Array.isArray(values) && values.length) {
+        const lines = values.flatMap(value => typeof value === 'string' ? [value] : []);
+        if (lines.length) {
+          element(result, 'h3', title);
+          for (const line of lines) element(result, 'p', line);
+        }
       }
     }
+    const cited = Array.isArray(run.sources) ? run.sources : [];
+    const used = new Set(cited.map(source => source.ref));
+    const evidence = Array.isArray(run.evidence) ? run.evidence.filter(source => !used.has(source.ref)) : [];
+    function showEvidence(title, rows, prefix) {
+      if (!rows.length) return;
+      element(result, 'h3', title);
+      for (const source of rows) {
+        const item = element(result, 'details', null, 'evidence');
+        item.dataset.evidenceId = prefix + ':' + source.ref;
+        item.open = expanded.has(item.dataset.evidenceId);
+        const kind = sourceNames.get(source.kind) || (typeof source.kind === 'string' ? source.kind : '');
+        const evidenceTypes = {raw_record:'原始记录', current_task_snapshot:'当前任务快照',
+          stored_profile:'既有画像', stored_working_memory:'既有工作记忆',
+          stored_summary:'既有总结', stored_relationship:'既有关系状态'};
+        const type = Object.hasOwn(evidenceTypes, source.evidence_type) ? evidenceTypes[source.evidence_type] : '';
+        element(item, 'summary', [source.ref, kind, type, '展开原文或摘要'].filter(Boolean).join(' · '));
+        element(item, 'blockquote', source.quote);
+      }
+    }
+    showEvidence('已核验引用', cited, 'cite');
+    showEvidence('其他已读取材料（未引用）', evidence, 'read');
   }
   async function load() {
     clearTimeout(timer);
@@ -181,9 +399,13 @@ window.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       config = current;
+      stop.hidden = !Object.hasOwn(config, 'active_run_id') && !config.scope_options;
+      if (!current.busy) { activeCandidate = ''; activeStatus = ''; stoppedRun = ''; }
       buttonState();
       const list = await apiGet('page/thinker_runs', {page});
       if (rev !== revision) return;
+      const active = list.runs.find(pending);
+      if (active) { activeCandidate = active.run_id; activeStatus = active.status; }
       if (!selected) selected = list.runs[0]?.run_id || '';
       entries.replaceChildren();
       if (!list.runs.length) element(entries, 'p', '暂无记录', 'meta');
@@ -199,7 +421,12 @@ window.addEventListener('DOMContentLoaded', async () => {
       pageLabel.textContent = '第 ' + page + ' 页';
       const run = selected ? await apiGet('page/thinker_result', {run_id:selected}) : null;
       if (rev !== revision) return;
+      if (run?.run_id === (current.active_run_id || activeCandidate)) {
+        activeCandidate = run.run_id;
+        activeStatus = run.status;
+      }
       detail(run);
+      buttonState();
       if (panel.classList.contains('active') && (current.busy || pending(run) || list.runs.some(pending))) {
         timer = setTimeout(load, 1600);
       }
@@ -228,6 +455,25 @@ window.addEventListener('DOMContentLoaded', async () => {
       load();
     }
   };
+  stop.onclick = async () => {
+    const id = stoppable();
+    if (stop.disabled || !id || !confirm('停止当前思考？已发出的模型请求可能仍在结束，迟到的结果不会生效。')) return;
+    stopping = true;
+    buttonState();
+    try {
+      await apiPost('page/thinker_cancel', {run_id:id});
+      stoppedRun = id;
+      selected = id;
+      page = 1;
+      note.textContent = '停止请求已返回，请查看档案状态；未结束调用可能仍占用思考位。';
+    } catch {
+      note.textContent = '停止未确认，请刷新并检查档案状态。';
+    } finally {
+      stopping = false;
+      buttonState();
+      load();
+    }
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -235,15 +481,21 @@ window.addEventListener('DOMContentLoaded', async () => {
     buttonState();
     note.textContent = '';
     try {
-      const text = question.value.trim();
-      if (retry?.question !== text || retry.scope_id !== scope.value || retry.system_prompt !== prompt.value) {
-        retry = {system_prompt:prompt.value, question:text, scope_id:scope.value, request_id:crypto.randomUUID().replaceAll('-', '')};
+      const selectedFilters = filters();
+      if (selectedFilters === null) return;
+      const payload = {system_prompt:prompt.value, question:question.value.trim(), scope_id:scope.value};
+      if (chosenScope) payload.filters = selectedFilters;
+      // A lost response may only reuse a request ID for an identical question and filters.
+      const {request_id: previousId, ...previousPayload} = retry || {};
+      if (!previousId || JSON.stringify(previousPayload) !== JSON.stringify(payload)) {
+        retry = {...payload, request_id:crypto.randomUUID().replaceAll('-', '')};
       }
       const accepted = await apiPost('page/thinker_submit', retry);
       selected = accepted.run_id;
       note.textContent = '已受理 · ' + selected;
       retry = null;
       config.busy = pending(accepted);
+      if (config.busy) { activeCandidate = accepted.run_id; activeStatus = accepted.status; }
       page = 1;
     } catch {
       note.textContent = '未确认提交结果，请先查看档案。重试相同问题将沿用请求编号。';
@@ -253,7 +505,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       load();
     }
   };
-  question.oninput = scope.onchange = buttonState;
+  question.oninput = buttonState;
+  scope.onchange = () => { setupScope(); buttonState(); };
+  bounds.oninput = bounds.onchange = buttonState;
   refresh.onclick = load;
   prev.onclick = () => { if (page <= 1) return; page--; selected = ''; load(); };
   next.onclick = () => { next.disabled = true; page++; selected = ''; load(); };

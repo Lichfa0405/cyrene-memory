@@ -8,6 +8,11 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .privacy import sanitize_payload, sanitize_text
+
+_ACTIVE = ("accepted", "running")
+_TERMINAL = {"completed", "insufficient", "failed", "timed_out", "interrupted", "cancelled"}
+
 
 class Archive:
     def __init__(self, directory, owner):
@@ -55,12 +60,20 @@ class Archive:
             yield db
 
     def reserve(self, request_id, scope_id, question, model, busy, fingerprint=""):
+        question = sanitize_text(question)
+        # These values are identity keys, not free text. Reject rather than
+        # redact to avoid conflating distinct request IDs or scopes.
+        if sanitize_text(request_id) != request_id or sanitize_text(scope_id) != scope_id:
+            raise ValueError("invalid archive identity")
+        model = sanitize_text(model)
         with self.connect() as db:
+            # Serializes reserve/idempotency across threads and processes.
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("""SELECT run_id,status,scope_id,question,details FROM thinker_runs
                               WHERE owner=? AND request_id=?""",
                              (self.owner, request_id)).fetchone()
             if row:
-                if (row[2:4] != (scope_id, question)
+                if ((row[2], sanitize_text(row[3])) != (scope_id, question)
                         or json.loads(row[4]).get("prompt_hash", "") != fingerprint):
                     raise ValueError("请求编号已被其他参数使用")
                 return {"run_id": row[0], "status": row[1]}, False
@@ -75,11 +88,25 @@ class Archive:
             return {"run_id": run_id, "status": "accepted"}, True
 
     def transition(self, run_id, status, **details):
+        if status not in {"running", *_TERMINAL}:
+            raise ValueError("invalid archive status")
+        safe_details = sanitize_payload(details)
         with self.connect() as db:
             return db.execute("""UPDATE thinker_runs SET status=?,details=json_patch(details,?)
                 WHERE owner=? AND run_id=? AND status IN ('accepted','running')""",
-                (status, json.dumps(details, ensure_ascii=False), self.owner, run_id)
+                (status, json.dumps(safe_details, ensure_ascii=False), self.owner, run_id)
             ).rowcount == 1
+
+    def cancel(self, run_id, **details):
+        """Atomically end an active run. Late results cannot overwrite it."""
+        return self.transition(run_id, "cancelled", **details)
+
+    def terminal(self, run_id):
+        """Unknown or another owner's run is never eligible for further work."""
+        with self.connect() as db:
+            row = db.execute("SELECT status FROM thinker_runs WHERE owner=? AND run_id=?",
+                             (self.owner, run_id)).fetchone()
+            return row is None or row[0] not in _ACTIVE
 
     def read(self, run_id=None, page=1):
         with self.connect() as db:
@@ -89,13 +116,15 @@ class Archive:
                 rows = db.execute(f"""SELECT {columns} FROM thinker_runs WHERE owner=?
                     ORDER BY rowid DESC LIMIT 21 OFFSET ?""",
                     (self.owner, (page - 1) * 20)).fetchall()
-                return {"runs": [dict(r) for r in rows[:20]],
+                return {"runs": [sanitize_payload(dict(r)) for r in rows[:20]],
                         "page": page, "has_more": len(rows) > 20}
             row = db.execute(f"SELECT {columns},details FROM thinker_runs WHERE owner=? AND run_id=?",
                              (self.owner, run_id)).fetchone()
             if not row:
                 raise KeyError("run_id")
             result = dict(row)
-            return {"usage": None, "sources": [], "elapsed_ms": None,
+            return sanitize_payload({"usage": None, "sources": [], "elapsed_ms": None,
                     "reason": "", "conclusion": "", "unknown": "", "error": "",
-                    **json.loads(result.pop("details")), **result}
+                    "retrieval_log": [], "actual_scope": None, "evidence": [],
+                    "conflicts": [], "advice": [],
+                    **json.loads(result.pop("details")), **result})

@@ -43,9 +43,12 @@ def validate_prompt(value):
     return value.strip()
 
 
-async def invoke(clients, rates, payload, attempts, probe, deadline):
+async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_stop=None, start_index=0):
     # Probe only the selected primary. Never send evidence to an implicit backup.
-    for index, (alias, model) in enumerate(clients):
+    for index in range(start_index, len(clients)):
+        alias, model = clients[index]
+        if time.monotonic() >= deadline or (should_stop is not None and should_stop()):
+            raise TimeoutError("model dispatch stopped")
         started = time.monotonic()
         current = {"alias": alias, "model": model.model, "fallback": bool(index)}
         if getattr(model, "local", True) is False and not model.token.strip():
@@ -61,6 +64,7 @@ async def invoke(clients, rates, payload, attempts, probe, deadline):
             code = info.get("http_status")
             current["failed"] = True
             if (probe or index or len(clients) == 1 or time.monotonic() >= deadline
+                    or (should_stop is not None and should_stop())
                     or code not in (429, 500, 502, 503, 504)):
                 raise
             continue
