@@ -131,10 +131,17 @@ def test_retrieve_raw_then_latest_and_reconcile_total(fixture):
     asyncio.run(exercise())
 
 
+# Fix02: a normal retrieval stop requires one bounded final response.
+# Use an explicit already-read ref (no keyword-to-anchor recovery requested),
+# then a valid unknown. The repeated-query case must also synthesize once.
+UNKNOWN = {"action": "final", "reason": "No relevant evidence", "conclusion": "Cannot confirm",
+           "unknown": "Missing confirmation", "refs": []}
+
+
 @pytest.mark.parametrize("responses,options,status,reason,calls", [
-    ([query(keyword="nonexistent")], {}, "insufficient", "no_new_evidence", 1),
-    ([query(from_ref="l2:1"), query(from_ref="l2:1")], {},
-     "insufficient", "duplicate_query", 2),
+    ([query(refs=["event:6"]), UNKNOWN], {}, "insufficient", "no_new_evidence", 2),
+    ([query(from_ref="l2:1"), query(from_ref="l2:1"), UNKNOWN], {},
+     "insufficient", "duplicate_query", 3),
     # Fix01: an explicit forbidden query during final-only mode is a
     # protocol violation, not a valid evidence-insufficient final answer.
     ([query(keyword="more")], {"retrieval": {"max_rounds": 0}},
@@ -190,6 +197,10 @@ def test_cancel_while_waiting_drain_and_restart(fixture):
         assert saved["status"] == "cancelled"
         assert not saved["sources"] and not app.busy
         assert len(saved["attempts"]) == 1
+        assert saved["retrieval_stop_reason"] == "cancelled"
+        assert saved["final_synthesis_entered"] is False
+        assert saved["final_answer_status"] == "cancelled"
+        assert len(saved["evidence"]) == 5
         await app.close()
         reopened = service(fixture, model)
         assert reopened.archive.read(key)["status"] == "cancelled"

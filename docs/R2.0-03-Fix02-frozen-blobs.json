@@ -1,0 +1,21 @@
+{
+  "source_freeze": "d75e68b316088dc51eec55dc191dc28e6015aa79",
+  "tree": "cdcb4e5127cff0ad064571bb2d0bee28da61160a",
+  "baseline": "1782bb34303dfd7300aa3b6eef6d1ba0aea4bf86",
+  "blobs": {
+    "docs/R2.0-03-Fix02-ab-replay.md": "721e2d1902e429d60d943fa706f4ddba611ab7ea",
+    "tests/fix02_regression_compare.py": "8dcae9ced5a1e46537e0fada50d445fc8ce93dd2",
+    "tests/test_fix01_loop.py": "50d2ec1735d341ffb057d3058ad404da08fc570c",
+    "tests/test_fix02_archive.py": "1539caf33924b08a8abbc724b54a468b35020edf",
+    "tests/test_fix02_orchestration.py": "d7d83e47b28bbf3a5646867290f39f99847786b3",
+    "tests/test_fix02_reader.py": "e9c0a05379d8e0950293679737aa912395dcb749",
+    "tests/test_fix02_response.py": "e5ac32d039f43748e6ae5d9922ad27345e21f6e0",
+    "tests/test_r203_acceptance.py": "99d359b783920f6b4df2cb90abd53e51a92d9f70",
+    "tests/test_r203_fix02_blind.py": "a0f0e3b2691e3b859a3ca22bd2336c06d36d41dd",
+    "tests/test_r203_loop.py": "bcccb25790c3c1bb2940260a1e77103f292a5b21",
+    "thinker/__init__.py": "f41925b9151425397406203e1055954a9c74e04d",
+    "thinker/archive.py": "acb9845fba41d27e4ee00332bf10c29f3bd356d3",
+    "thinker/response.py": "2a8bda693edb471e824345bf6b63fe228b0f830f",
+    "thinker/retrieval.py": "8c23817448ab04e3cc73a291d9c158d80100ebfd"
+  }
+}

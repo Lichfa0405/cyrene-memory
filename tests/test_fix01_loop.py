@@ -129,7 +129,7 @@ def test_f04_last_additional_retrieval_switches_to_final_only_and_reports_budget
             assert last["remaining_chars"] == 2000 - sum(
                 len(row["quote"]) for row in last["evidence"])
             assert last["previous_query"] == {"matched": 1, "added": 1,
-                                              "reason": "added_evidence"}
+                                              "reason": "added_evidence", "method": "anchor"}
             assert next(row for row in initial["evidence"] if row["ref"] == "l2:1")["raw_link_available"]
             assert not next(row for row in last["evidence"] if row["ref"] == "l2:1")["raw_link_available"]
             assert "event:1" not in json.dumps(initial)

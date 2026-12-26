@@ -38,8 +38,14 @@ class Archive:
                     details TEXT NOT NULL DEFAULT '{}',
                     UNIQUE(owner,request_id))
             """)
-            db.execute("""UPDATE thinker_runs SET status='interrupted'
-                          WHERE owner=? AND status IN ('running','accepted')""", (owner,))
+            # The terminal compare-and-set and the final-answer state must agree,
+            # including after a process dies during synthesis. Keep the last
+            # durable retrieval stop reason/evidence and never claim a fresh
+            # evaluation of transient in-flight work after restart.
+            db.execute("""UPDATE thinker_runs SET status='interrupted',
+                              details=json_patch(details,?)
+                          WHERE owner=? AND status IN ('running','accepted')""",
+                       (json.dumps({"final_answer_status": "interrupted"}), owner))
 
     def _check(self):
         info = self.path.lstat()
@@ -84,12 +90,27 @@ class Archive:
                        (run_id,owner,request_id,scope_id,question,model,created_at,status,details)
                        VALUES(?,?,?,?,?,?,?,'accepted',?)""",
                        (run_id, self.owner, request_id, scope_id, question, model,
-                        datetime.now(timezone.utc).isoformat(), json.dumps({"prompt_hash": fingerprint})))
+                        datetime.now(timezone.utc).isoformat(), json.dumps({
+                            "prompt_hash": fingerprint,
+                            "final_synthesis_entered": False,
+                            "final_answer_status": "not_entered",
+                            "final_refs": [],
+                            "model_calls": 0,
+                        })))
             return {"run_id": run_id, "status": "accepted"}, True
 
     def transition(self, run_id, status, **details):
         if status not in {"running", *_TERMINAL}:
             raise ValueError("invalid archive status")
+        # Status and final-answer status are committed in one CAS. An old
+        # caller need not supply the new field, and a late worker cannot
+        # publish a different result or replace the stopped retrieval trace.
+        if status in _TERMINAL:
+            details["final_answer_status"] = status
+        if "attempts" in details and "model_calls" not in details:
+            details["model_calls"] = len(details["attempts"])
+        if "sources" in details and "final_refs" not in details:
+            details["final_refs"] = [row["ref"] for row in details["sources"]]
         safe_details = sanitize_payload(details)
         with self.connect() as db:
             return db.execute("""UPDATE thinker_runs SET status=?,details=json_patch(details,?)
@@ -123,8 +144,26 @@ class Archive:
             if not row:
                 raise KeyError("run_id")
             result = dict(row)
+            details = json.loads(result.pop("details"))
+            # Pre-Fix02 records remain readable. Unknown observations stay
+            # unknown; a missing historical synthesis flag is not evidence
+            # that synthesis did not occur. Reconstruct only count and refs
+            # that were actually persisted in old receipts.
+            log = details.get("retrieval_log")
+            first = (log[0].get("added") if isinstance(log, list) and log
+                     and isinstance(log[0], dict) and log[0].get("round") == 0 else None)
+            attempts = details.get("attempts")
+            sources = details.get("sources")
             return sanitize_payload({"usage": None, "sources": [], "elapsed_ms": None,
                     "reason": "", "conclusion": "", "unknown": "", "error": "",
                     "retrieval_log": [], "actual_scope": None, "evidence": [],
                     "conflicts": [], "advice": [],
-                    **json.loads(result.pop("details")), **result})
+                    "initial_evidence_count": first,
+                    "retrieval_stop_reason": None,
+                    "final_synthesis_entered": None,
+                    "final_answer_status": (result["status"] if result["status"] in _TERMINAL else None),
+                    "model_calls": len(attempts) if isinstance(attempts, list) else None,
+                    "final_refs": [r["ref"] for r in sources
+                                   if isinstance(r, dict) and isinstance(r.get("ref"), str)]
+                                  if isinstance(sources, list) else [],
+                    **details, **result})

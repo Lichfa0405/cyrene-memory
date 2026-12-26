@@ -63,6 +63,8 @@ class Thinker:
         self.job_id = None
         self.cancel_signal = None
         self.active_attempts = []
+        self.active_logical_calls = 0
+        self.active_retrieval_details = None
         self.job_started = None
         self.closed = False
 
@@ -114,9 +116,18 @@ class Thinker:
                     # late completion may rewrite the terminal receipt.
                     seen = deepcopy(self.active_attempts)
                     last = seen[-1] if seen else {}
-                    details.update(attempts=seen, **retrieval.aggregate(seen),
+                    details.update(attempts=seen, model_calls=len(seen),
+                                   logical_model_calls=self.active_logical_calls,
+                                   **retrieval.aggregate(seen),
                                    degraded=any(attempt.get("fallback") for attempt in seen),
                                    actual_model=last.get("provider_model") or last.get("model"))
+                    if self.active_retrieval_details is not None:
+                        # Preserve the latest completed read/phase even if
+                        # cancellation wins the archive CAS during an update.
+                        observed = deepcopy(self.active_retrieval_details)
+                        observed["retrieval_stop_reason"] = (observed.get("retrieval_stop_reason")
+                                                              or "cancelled")
+                        details = {**observed, **details}
                     if self.job_started is not None:
                         details["elapsed_ms"] = round((time.monotonic() - self.job_started) * 1000)
                 await asyncio.to_thread(self.archive.cancel, key, **sanitize_payload(details))
@@ -168,6 +179,8 @@ class Thinker:
                 self.job_id = ticket["run_id"]
                 self.cancel_signal = asyncio.Event()
                 self.active_attempts = []
+                self.active_logical_calls = 0
+                self.active_retrieval_details = None
                 self.job_started = time.monotonic()
                 self.active = asyncio.create_task(
                     self._run(self.job_id, selected, question, prompt, self.cancel_signal),
@@ -182,6 +195,13 @@ class Thinker:
         started = self.job_started or time.monotonic()
         deadline = started + self.timeout
         reader = retrieval.Retrieval(self.source, self.owner, scope, self.budget) if modern else None
+        # A retrieval decision and its following synthesis share the original
+        # per-job call and wall-clock limits. Fallback remains the existing
+        # single switch within a logical invocation; never an extra round.
+        logical_calls = 0
+        call_limit = self.budget["max_rounds"] + 1 if modern else 1
+        final_synthesis_entered = False
+        decisions = []
 
         def stopped():
             return self.closed or cancelled.is_set() or time.monotonic() >= deadline
@@ -201,8 +221,21 @@ class Thinker:
                 "actual_model": last.get("provider_model") or last.get("model"),
                 "elapsed_ms": round((time.monotonic() - started) * 1000),
             }
+            details.update(model_calls=len(attempts), logical_model_calls=logical_calls)
             if reader is not None:
-                details.update(reader.details())
+                self.active_retrieval_details = {**deepcopy(reader.details()),
+                                                 "final_synthesis_entered": final_synthesis_entered,
+                                                 "decision_checks": deepcopy(decisions)}
+                details.update(self.active_retrieval_details)
+                details.update(
+                               final_answer_status=(status if status != "running" else
+                                                    "pending" if final_synthesis_entered else "not_entered"),
+                               final_refs=[row["ref"] for row in fields.get("sources", [])])
+                # Keep the retrieval termination cause independent of the
+                # final answer. A failure before retrieval terminated still
+                # records its terminal cause; already latched stops survive.
+                if status != "running" and not details.get("retrieval_stop_reason"):
+                    details["retrieval_stop_reason"] = fields.get("stop_reason") or status
             details.update(fields)
             return await asyncio.to_thread(self.archive.transition, key, status, **sanitize_payload(details))
 
@@ -271,6 +304,28 @@ class Thinker:
                     if not cancelled.is_set() and not self.closed:
                         await finish_timeout()
                     return
+                if logical_calls >= call_limit:
+                    # Defensive guard: the reader's round counter should
+                    # reserve one call for a final, never rely on the model.
+                    await update("failed", stop_reason="call_limit", error_code="call_limit",
+                                 error="思考调用预算耗尽")
+                    return
+                if modern and not reader.can_query:
+                    if final_synthesis_entered:
+                        await update("failed", error_code="final_stage_reentered",
+                                     error="最终作答阶段不可重复进入")
+                        return
+                    final_synthesis_entered = True
+                # Persist intended dispatch phase before yielding to transport;
+                # cancellation can now retain the phase and prior stop reason.
+                if modern and not await update("running"):
+                    return
+                if stopped():
+                    if not cancelled.is_set() and not self.closed:
+                        await finish_timeout()
+                    return
+                logical_calls += 1
+                self.active_logical_calls = logical_calls
                 # Once the configured backup takes over, keep this job on that
                 # backup. Do not repeatedly re-try the failing primary per round.
                 start_index = 1 if any(attempt.get("fallback") for attempt in attempts) else 0
@@ -297,12 +352,23 @@ class Thinker:
                     # boundary; a model cannot self-authorize extra queries.
                     # Exact repeated queries are recognized by the reader
                     # before checking whether the anchor still has unseen data.
+                    decision = {}
                     action, parsed = retrieval.parse(
-                        message, reader.rows, allow_query=reader.can_query
+                        message, reader.rows, allow_query=reader.can_query,
+                        decision_out=decision,
                     )
+                    if decision:
+                        decisions.append({"call": logical_calls, **decision})
                     if action == "insufficient":
-                        reader.stop_reason = "model_uncertain"
-                        await update("insufficient", unknown="现有证据不足，无法确认")
+                        if not reader.stop_reason:
+                            reader.stop("model_uncertain")
+                        # A valid unknown is a legitimate answer, not an
+                        # excuse to make another call. Preserve old display
+                        # semantics for the initial zero-budget path only.
+                        fields = {"unknown": "现有证据不足，无法确认"}
+                        if reader.rounds == 0:
+                            fields["stop_reason"] = "model_uncertain"
+                        await update("insufficient", **fields)
                         return
                     if action == "query":
                         if not await update("running"):
@@ -324,13 +390,18 @@ class Thinker:
                         reader = candidate
                         if not await update("running"):
                             return
-                        if not have:
-                            await update("insufficient", unknown="追加检索未得到可用新证据，无法确认")
+                        if not reader.rows:
+                            await update("insufficient", unknown="指定范围内没有可引用的材料")
                             return
+                        # A normal stop in the reader ends retrieval but not
+                        # thought. Its payload is final-only unless the reader
+                        # explicitly opened a bounded anchor recovery decision.
+                        # The next iteration also checks deadline/cancellation.
                         payload = reader.payload(question, prompt)
                         continue
                     answer = parsed
-                    reader.stop_reason = "final"
+                    if not reader.stop_reason:
+                        reader.stop("final")
                 if stopped():
                     if not self.closed and not cancelled.is_set():
                         await finish_timeout()
@@ -341,7 +412,7 @@ class Thinker:
             # Only stable known error codes and static, safe diagnostic text
             # enter the archive; never persist the malformed model response.
             if reader is not None and exc.code == "final_only_query":
-                reader.stop_reason = reader.exhausted_reason
+                reader.stop(reader.exhausted_reason)
             try:
                 if stopped():
                     if not cancelled.is_set() and not self.closed:
@@ -370,6 +441,14 @@ class Thinker:
                 self.active.cancel()
                 await asyncio.gather(self.active, return_exceptions=True)
                 try:
-                    await asyncio.to_thread(self.archive.transition, self.job_id, "interrupted")
+                    details = deepcopy(self.active_retrieval_details) or {}
+                    if self.active_retrieval_details is not None:
+                        details["retrieval_stop_reason"] = (details.get("retrieval_stop_reason")
+                                                            or "interrupted")
+                    seen = deepcopy(self.active_attempts)
+                    details.update(attempts=seen, model_calls=len(seen),
+                                   logical_model_calls=self.active_logical_calls,
+                                   **retrieval.aggregate(seen), stop_reason="interrupted")
+                    await asyncio.to_thread(self.archive.transition, self.job_id, "interrupted", **details)
                 except Exception:
                     LOG.warning("思考作业中断状态待下次启动核对")

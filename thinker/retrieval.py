@@ -48,6 +48,10 @@ class Retrieval:
         self.rounds = 0
         self.stop_reason = ""
         self.available_links = {}
+        self.initial_evidence_count = None
+        self.attempted_anchors = set()
+        self.recovery_only = False
+        self.recovery_anchors = set()
 
     @property
     def remaining_items(self):
@@ -65,18 +69,41 @@ class Retrieval:
 
     @property
     def exhausted_reason(self):
+        if self.stop_reason:
+            return self.stop_reason
         if self.rounds >= self.budget["max_rounds"]:
             return "round_limit"
         if self.remaining_items <= 0 or self.remaining_chars <= 0:
             return "evidence_budget"
-        return self.stop_reason or "query_not_allowed"
+        return "query_not_allowed"
+
+    def stop(self, reason):
+        """Latch retrieval termination independently of the final answer."""
+        if not self.stop_reason:
+            self.stop_reason = reason
+        self.recovery_only = False
+        self.recovery_anchors.clear()
+
+    def _stop_if_exhausted(self):
+        if not self.can_query:
+            self.stop(self.exhausted_reason)
+
+    @staticmethod
+    def _method(query):
+        if "from_ref" in query:
+            return "anchor"
+        if query.get("keyword", "").strip():
+            return "keyword"
+        if "refs" in query:
+            return "reference"
+        return "filter" if query else "all"
 
     @property
     def previous_query(self):
         if len(self.log) < 2:
             return None  # The initial snapshot is not an autonomous query.
         last = self.log[-1]
-        return {key: last[key] for key in ("matched", "added", "reason") if key in last}
+        return {key: last[key] for key in ("matched", "added", "reason", "method") if key in last}
 
     def payload(self, question, prompt):
         # Every live prompt and corresponding action dispatch use the same
@@ -86,7 +113,9 @@ class Retrieval:
                         remaining_chars=self.remaining_chars,
                         allow_query=self.can_query,
                         previous_query=self.previous_query,
-                        available_links=self.available_links)
+                        available_links=self.available_links,
+                        recovery_anchors=sorted(self.recovery_anchors) if self.recovery_only else None,
+                        retrieval_stop_reason=self.stop_reason or None)
 
     def _refresh_links(self):
         refs = [row["ref"] for row in self.rows]
@@ -106,9 +135,12 @@ class Retrieval:
             "actual_scope": memory_access.scope_ui(self.scope),
             "evidence": self.rows,
             "evidence_chars": self.chars,
+            "initial_evidence_count": self.initial_evidence_count,
             "additional_rounds": self.rounds,
             "stop_reason": self.stop_reason,
-            "remaining_additional_queries": max(0, self.budget["max_rounds"] - self.rounds)
+            "retrieval_stop_reason": self.stop_reason,
+            "remaining_additional_queries": (min(1, self.budget["max_rounds"] - self.rounds)
+                  if self.recovery_only else max(0, self.budget["max_rounds"] - self.rounds))
                                             if self.can_query else 0,
             "remaining_round_capacity": max(0, self.budget["max_rounds"] - self.rounds),
             "remaining_items": self.remaining_items,
@@ -119,43 +151,72 @@ class Retrieval:
         initial = requested is None
         request = {} if initial else requested
         if not initial and not self.can_query:
-            self.stop_reason = self.exhausted_reason
+            self.stop(self.exhausted_reason)
             return False
+        def check_model_refs(value):
+            if initial or "refs" not in value:
+                return
+            # Model-selected explicit IDs must be within the effective grant.
+            # Do not query existence of denied IDs; the same generic error
+            # applies to every out-of-grant identifier. Direct storage reads
+            # retain their existing silently filtered contract.
+            kinds = set(value.get("sources", self.scope["sources"]))
+            selected_project = value.get("project")
+            granted = {ref for project, refs in self.scope["projects"].items()
+                       if selected_project is None or project == selected_project
+                       for ref in refs if ref.split(":", 1)[0] in kinds}
+            if not set(value["refs"]).issubset(granted):
+                raise ValueError("explicit refs outside configured grant")
+
         # Validate before redaction, then revalidate sanitized query. Neither
         # secret text nor arbitrary/unvalidated identifiers reach SQLite.
         try:
             memory_access.validate_request(self.owner, self.scope, request)
+            check_model_refs(request)
             query = sanitize_payload(request)
             memory_access.validate_request(self.owner, self.scope, query)
+            check_model_refs(query)
         except ValueError:
             # Invalid requests are audit failures, not SQLite queries. Don't
             # persist arbitrary fields or untrusted query text.
-            self.stop_reason = "query_rejected"
+            self.stop("query_rejected")
             self.log.append({"round": self.rounds + int(not initial), "query": {},
-                             "matched": 0, "added": 0, "reason": self.stop_reason})
+                             "method": "rejected", "matched": 0, "added": 0, "reason": self.stop_reason})
             raise ResponseError("query_rejected") from None
+        method = "initial" if initial else self._method(query)
         key = json.dumps(query, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        recovering = self.recovery_only
         if not initial:
             self.rounds += 1
             if key in self.seen_queries:
-                self.log.append({"round": self.rounds, "query": query, "matched": 0,
-                                 "added": 0, "reason": "duplicate_query"})
-                self.stop_reason = "duplicate_query"
+                self.log.append({"round": self.rounds, "query": query, "method": method,
+                                 "matched": 0, "added": 0, "reason": "duplicate_query"})
+                self.stop("duplicate_query")
                 return False
+            # Recovery is a single bounded opportunity, not a general extra
+            # search round.  A fresh untried authorized anchor is required.
+            if recovering and (set(query) != {"from_ref"}
+                    or query["from_ref"] not in self.recovery_anchors):
+                self.stop("query_rejected")
+                self.log.append({"round": self.rounds, "query": {}, "method": "rejected",
+                                 "matched": 0, "added": 0, "reason": self.stop_reason})
+                raise ResponseError("query_rejected")
             anchor = query.get("from_ref")
             if anchor is not None and not self.available_links.get(anchor, False):
                 # A delivered ref may have no authorized, unseen, admissible
                 # target. Do not perform an impossible lookup or expose why.
-                self.stop_reason = "query_rejected"
-                self.log.append({"round": self.rounds, "query": {}, "matched": 0,
-                                 "added": 0, "reason": self.stop_reason})
+                self.stop("query_rejected")
+                self.log.append({"round": self.rounds, "query": {}, "method": method,
+                                 "matched": 0, "added": 0, "reason": self.stop_reason})
                 raise ResponseError("invalid_query_target")
+            if anchor is not None:
+                self.attempted_anchors.add(anchor)
         self.seen_queries.add(key)
         room = self.remaining_items
         char_room = self.remaining_chars
         if room <= 0 or char_room <= 0:
-            self.stop_reason = "evidence_budget"
-            self.log.append({"round": self.rounds, "query": query, "matched": 0,
+            self.stop("evidence_budget")
+            self.log.append({"round": self.rounds, "query": query, "method": method, "matched": 0,
                              "added": 0, "reason": self.stop_reason})
             return False
         # An unfiltered, small first snapshot leaves room for genuine follow-up
@@ -182,14 +243,32 @@ class Retrieval:
             self.seen_refs.add(ref)
             self.chars += size
             added += 1
-        self.log.append({"round": self.rounds, "query": query,
+        self.log.append({"round": self.rounds, "query": query, "method": method,
                          "matched": len(found), "added": added,
                          "reason": "added_evidence" if added else "no_new_evidence"})
-        if not added:
-            self.stop_reason = "no_new_evidence"
-            return False
+        if initial:
+            self.initial_evidence_count = added
+        # After each valid read, recompute available links against the
+        # remaining budget and the fixed project/owner grants.
         self._refresh_links()
-        return True
+        if recovering:
+            self.stop("recovery_complete" if added else "no_new_evidence")
+        elif not added:
+            # Only a keyword lookup with genuinely zero matches can recover
+            # via one fresh authorized, already-delivered anchor.  Filtering
+            # constraints never widen the run's server-owned scope.
+            fresh = {ref for ref, available in self.available_links.items()
+                     if available and ref not in self.attempted_anchors}
+            if (not initial and not found and method == "keyword"
+                    and "refs" not in query and self.can_query and fresh):
+                self.recovery_only = True
+                self.recovery_anchors = fresh
+                self.log[-1]["reason"] = "keyword_miss_recovery_available"
+            else:
+                self.stop("no_new_evidence")
+        else:
+            self._stop_if_exhausted()
+        return bool(added)
 
 
 def aggregate(attempts):

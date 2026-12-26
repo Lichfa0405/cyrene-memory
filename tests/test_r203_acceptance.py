@@ -169,7 +169,11 @@ def test_bad_model_actions_cannot_expand_or_fabricate(db,bad):
 
 def test_no_new_evidence_stops_query_and_does_not_assert_fact(db):
     async def exercise():
-        stub = Stub(lambda n,p: {'action':'query','query':{'keyword':'never-present-QA-marker'}})
+        # Fix02: the model may decline the bounded anchor recovery and
+        # return a legal unknown; do not script endless forbidden queries.
+        stub = Stub(lambda n,p: {'action':'query','query':{'keyword':'never-present-QA-marker'}}
+                    if n == 1 else {'action':'final','reason':'No relevant evidence',
+                                    'conclusion':'Cannot confirm','unknown':'Missing confirmation','refs':[]})
         app = make(db,stub)
         result = await run(app)
         assert result['status'] == 'insufficient', result
@@ -339,15 +343,15 @@ def test_cumulative_material_budget(db,total_chars,expected_row_limit):
         stub=Stub(script)
         app=make(db,stub,scopes={'qa':scope},retrieval={'max_rounds':3,'max_items':expected_row_limit,'max_chars':total_chars})
         result=await run(app)
-        # The scripted adversary always asks for more. If material capacity
-        # becomes full, Fix01's final-only protocol rejects that deliberate
-        # violation rather than treating it as a legitimate unknown answer.
-        assert result['status'] in ('insufficient','failed'), result
-        if result['status'] == 'failed':
-            assert result['error_code'] == 'final_only_query'
-            assert result['stop_reason'] in ('round_limit','evidence_budget')
-            assert json.loads(stub.calls[-1][1]['content'])['allowed_actions'] == ['final']
-            assert result['sources'] == []
+        # Fix02: all ordinary terminal retrieval reasons require a bounded
+        # final-only synthesis. This deliberately noncompliant model keeps
+        # requesting queries; the final-only protocol must reject that.
+        assert result['status'] == 'failed', result
+        assert result['error_code'] == 'final_only_query'
+        assert result['retrieval_stop_reason'] in ('round_limit','evidence_budget',
+                                                  'no_new_evidence','duplicate_query')
+        assert json.loads(stub.calls[-1][1]['content'])['allowed_actions'] == ['final']
+        assert result['sources'] == []
         assert len(stub.calls)<=4
         assert len(set(sent_content)) <= expected_row_limit
         # Count actual delivered filler markers, not output claims or an individual SQL LIMIT.
