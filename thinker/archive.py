@@ -54,28 +54,29 @@ class Archive:
                                      uri=True, timeout=0.5)) as db, db:
             yield db
 
-    def reserve(self, request_id, scope_id, question, model, busy):
+    def reserve(self, request_id, scope_id, question, model, busy, fingerprint=""):
         with self.connect() as db:
-            row = db.execute("""SELECT run_id,status,scope_id,question FROM thinker_runs
+            row = db.execute("""SELECT run_id,status,scope_id,question,details FROM thinker_runs
                               WHERE owner=? AND request_id=?""",
                              (self.owner, request_id)).fetchone()
             if row:
-                if row[2:] != (scope_id, question):
+                if (row[2:4] != (scope_id, question)
+                        or json.loads(row[4]).get("prompt_hash", "") != fingerprint):
                     raise ValueError("请求编号已被其他参数使用")
                 return {"run_id": row[0], "status": row[1]}, False
             if busy:
                 raise ValueError("已有思考在执行，请稍后再试")
             run_id = uuid4().hex
             db.execute("""INSERT INTO thinker_runs
-                       (run_id,owner,request_id,scope_id,question,model,created_at,status)
-                       VALUES(?,?,?,?,?,?,?,'accepted')""",
+                       (run_id,owner,request_id,scope_id,question,model,created_at,status,details)
+                       VALUES(?,?,?,?,?,?,?,'accepted',?)""",
                        (run_id, self.owner, request_id, scope_id, question, model,
-                        datetime.now(timezone.utc).isoformat()))
+                        datetime.now(timezone.utc).isoformat(), json.dumps({"prompt_hash": fingerprint})))
             return {"run_id": run_id, "status": "accepted"}, True
 
     def transition(self, run_id, status, **details):
         with self.connect() as db:
-            return db.execute("""UPDATE thinker_runs SET status=?,details=?
+            return db.execute("""UPDATE thinker_runs SET status=?,details=json_patch(details,?)
                 WHERE owner=? AND run_id=? AND status IN ('accepted','running')""",
                 (status, json.dumps(details, ensure_ascii=False), self.owner, run_id)
             ).rowcount == 1

@@ -82,11 +82,21 @@ window.addEventListener('DOMContentLoaded', async () => {
   element(heading, 'h2', '德谬歌 · 手动思考');
   element(heading, 'span', config.model, 'meta');
   element(form, 'p', '只读所选材料，结果单独归档。不会修改记忆或执行任务。', 'meta');
+  const probe = element(heading, 'button', '测试连接');
+  probe.type = 'button';
+  if (config.fallback) element(form, 'p', '已允许备用模型 · ' + config.fallback, 'note');
   const question = element(form, 'textarea');
   question.placeholder = '例如，上次为什么改方案？后来有上线的记录吗？';
   question.setAttribute('aria-label', '思考问题');
   question.required = true;
   question.maxLength = 1000;
+  const options = element(form, 'details');
+  element(options, 'summary', '调整思考提示词');
+  element(options, 'p', '本页临时调整。刷新后恢复服务配置，原文核验规则保持不变。', 'meta');
+  const prompt = element(options, 'textarea');
+  prompt.value = config.system_prompt || '';
+  prompt.maxLength = 2000;
+  prompt.setAttribute('aria-label', '思考提示词');
   const controls = element(form, 'div', null, 'line');
   const scope = element(controls, 'select');
   scope.setAttribute('aria-label', '材料范围');
@@ -118,6 +128,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   let retry = null;
 
   function buttonState() {
+    probe.disabled = sending || config.busy;
     submit.disabled = sending || config.busy || !scope.value || !question.value.trim();
     submit.textContent = sending ? '提交中…' : config.busy ? '正在处理' : '开始思考';
   }
@@ -131,6 +142,18 @@ window.addEventListener('DOMContentLoaded', async () => {
     const elapsed = run.elapsed_ms == null ? '' : ' · ' + (run.elapsed_ms / 1000).toFixed(2) + ' 秒';
     element(result, 'p', [label(run), date(run), run.model, run.scope_id].join(' · ') + elapsed, 'meta');
     element(result, 'p', '运行编号 ' + run.run_id, 'meta');
+    if (run.degraded) element(result, 'p', '主模型暂不可用，已尝试备用模型 · ' + run.actual_model, 'note');
+    for (const a of run.attempts || []) {
+      const line = [a.alias, a.provider_model || a.model];
+      if (a.http_status) line.push('HTTP ' + a.http_status);
+      if (a.finish_reason) line.push(a.finish_reason);
+      if (a.elapsed_ms != null) line.push(a.elapsed_ms + ' ms');
+      if (a.retry_after != null) line.push('建议等待 ' + a.retry_after + ' 秒');
+      const u = a.usage;
+      line.push(u ? '输入 ' + (u.prompt_tokens ?? '未知') + ' / 输出 ' + (u.completion_tokens ?? '未知') + ' tokens' : '用量未知');
+      if (a.estimated_cost) line.push('估算 ' + a.estimated_cost.amount + ' ' + a.estimated_cost.currency);
+      element(result, 'p', line.join(' · '), 'meta');
+    }
     if (pending(run)) element(result, 'p', '可以继续聊天，稍后再查看这份档案。');
     for (const [title, value] of [['结论',run.conclusion],['依据',run.reason],['待确认',run.unknown],['未完成原因',run.error]]) {
       if (!value) continue;
@@ -187,6 +210,24 @@ window.addEventListener('DOMContentLoaded', async () => {
       }
     }
   }
+  probe.onclick = async () => {
+    if (probe.disabled || !confirm('向主模型发送固定短句，仅测试连接，不读取记忆。可能产生 API 费用，继续吗？')) return;
+    sending = true;
+    buttonState();
+    try {
+      const ticket = await apiPost('page/thinker_probe', {request_id:crypto.randomUUID().replaceAll('-', '')});
+      selected = ticket.run_id;
+      page = 1;
+      note.textContent = '已提交连接测试';
+      config.busy = true;
+    } catch {
+      note.textContent = '连接测试提交未确认，请先查看档案。';
+    } finally {
+      sending = false;
+      buttonState();
+      load();
+    }
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -195,8 +236,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     note.textContent = '';
     try {
       const text = question.value.trim();
-      if (retry?.question !== text || retry.scope_id !== scope.value) {
-        retry = {question:text, scope_id:scope.value, request_id:crypto.randomUUID().replaceAll('-', '')};
+      if (retry?.question !== text || retry.scope_id !== scope.value || retry.system_prompt !== prompt.value) {
+        retry = {system_prompt:prompt.value, question:text, scope_id:scope.value, request_id:crypto.randomUUID().replaceAll('-', '')};
       }
       const accepted = await apiPost('page/thinker_submit', retry);
       selected = accepted.run_id;
