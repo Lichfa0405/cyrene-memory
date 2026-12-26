@@ -153,6 +153,10 @@ class Scheduler:
                 await self._db(self.store.finish, claim["job_id"], claim["token"],
                                "interrupted")
                 break
+            # Reconciliation and lease checks succeeded, and claim committed.
+            # Publish recovery before the worker can race the next claim.
+            if self.error == "database_busy":
+                self.error = ""
             signal = asyncio.Event()
             task = asyncio.create_task(self._execute(claim, signal), context=contextvars.Context())
             self.active[claim["job_id"]] = claim, signal, task

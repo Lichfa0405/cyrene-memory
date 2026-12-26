@@ -263,3 +263,64 @@ def test_dispatch_rechecks_after_marker(tmp_path, cause):
             await app.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("concurrency", [1, 2, 4])
+def test_fresh_claim_can_dispatch_while_next_claim_is_pending(tmp_path, monkeypatch, concurrency):
+    """A successful new lease must not inherit the previous poll's BUSY."""
+    import threading
+
+    fixture_db(tmp_path / "cyrene_memory.db")
+
+    async def run():
+        calls = []
+        cfg = settings()
+        cfg["scheduler"].update(concurrency=concurrency, lease_seconds=8, poll_seconds=.03)
+        app = build(tmp_path, OWNER, cfg, {"stub": Stub(calls)})
+        scheduler = app.scheduler
+        store = scheduler.store
+        payload = app.prepare_job(BODY)
+        job = store.submit(payload["request_id"], payload, payload["fingerprint"], payload["timeout"])
+        original_claim, original_finish = store.claim, store.finish
+        claimed, pending = threading.Event(), threading.Event()
+        release, finished = threading.Event(), threading.Event()
+
+        def claim_next(*args, **kwargs):
+            if claimed.is_set() and not release.is_set():
+                pending.set()
+                assert release.wait(8)
+            row = original_claim(*args, **kwargs)
+            if row is not None:
+                claimed.set()
+            return row
+
+        def finish(*args, **kwargs):
+            result = original_finish(*args, **kwargs)
+            finished.set()
+            return result
+
+        monkeypatch.setattr(store, "claim", claim_next)
+        monkeypatch.setattr(store, "finish", finish)
+        lock = sqlite3.connect(app.archive.path)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            app.start()
+            async with asyncio.timeout(4):
+                while not scheduler.error:
+                    await asyncio.sleep(.01)
+            assert scheduler.error == "database_busy"
+            assert not claimed.is_set()
+            lock.rollback()
+            if concurrency > 1:
+                assert await asyncio.to_thread(pending.wait, 3)
+            assert await asyncio.to_thread(finished.wait, 3)
+            current = store.get(job["job_id"])
+            assert current["status"] == "completed"
+            assert current["attempt_no"] == 1 and len(calls) == 1
+            assert scheduler.healthy and not scheduler.error
+        finally:
+            release.set()
+            lock.close()
+            await app.close()
+
+    asyncio.run(run())
