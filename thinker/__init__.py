@@ -8,13 +8,18 @@ import json
 import logging
 import re
 import time
-from copy import deepcopy
+from copy import copy, deepcopy
 
 from .archive import Archive
 from . import evidence, inference, memory_access, retrieval
 from .privacy import sanitize_text, sanitize_payload
 
 LOG = logging.getLogger(__name__)
+
+
+class JobStoreUnavailable(RuntimeError):
+    """The job controller must stop dispatching on a durable store failure."""
+
 _ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
@@ -40,14 +45,24 @@ def build(directory, owner, settings, models, *, factory=None):
             memory_access.validate_scope(scope)
         if type(timeout) not in (float, int) or not 0 < timeout <= 120:
             raise ValueError
-        return Thinker(directory, owner, clients, deepcopy(scopes), timeout, rates, prompt, budget)
+        scheduling = settings.get("scheduler", {})
+        if not isinstance(scheduling, dict) or type(scheduling.get("enabled", False)) is not bool:
+            raise ValueError("调度配置无效")
+        enabled = scheduling.get("enabled", False)
+        thinker = Thinker(directory, owner, clients, deepcopy(scopes), timeout, rates, prompt, budget,
+                          jobs_enabled=enabled)
+        if enabled:
+            from .jobs import Scheduler
+            thinker.scheduler = Scheduler(thinker, scheduling)
+        return thinker
     except Exception:
         LOG.warning("思考模块配置或档案不可用，保持关闭")
         return None
 
 
 class Thinker:
-    def __init__(self, directory, owner, clients, scopes, timeout, rates, prompt, budget):
+    def __init__(self, directory, owner, clients, scopes, timeout, rates, prompt, budget, *,
+                 archive=None, jobs_enabled=False, before_dispatch=None):
         self.owner = owner
         self.clients = clients
         self.model = clients[0][1]
@@ -56,7 +71,11 @@ class Thinker:
         self.scopes = scopes
         self.timeout = timeout
         self.budget = budget
-        self.archive = Archive(directory, owner)
+        self.archive = (archive if archive is not None else
+                        Archive(directory, owner, jobs_enabled=True) if jobs_enabled else
+                        Archive(directory, owner))
+        self.scheduler = None
+        self.before_dispatch = before_dispatch
         self.source = directory / "cyrene_memory.db"
         self.guard = asyncio.Lock()
         self.active = None
@@ -72,16 +91,144 @@ class Thinker:
     def busy(self):
         return self.active is not None and not self.active.done()
 
+    def start(self):
+        """Host lifecycle entry, independent of dashboard page visits."""
+        if self.scheduler is not None:
+            self.scheduler.start()
+
+    def _job_binding(self):
+        # A digest of approved runtime settings only: do not persist tokens or
+        # endpoint strings. Configuration changes fail closed instead of silently
+        # dispatching stored jobs to a different model/endpoint/budget.
+        material = {
+            "models": [[alias, model.model, getattr(model, "endpoint", ""),
+                        getattr(model, "request_timeout", None)] for alias, model in self.clients],
+            "rates": self.rates, "budget": self.budget, "timeout": self.timeout,
+        }
+        return self._digest(material)
+
+    @staticmethod
+    def _digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                         separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+    def prepare_job(self, data, probe=False):
+        """Validate and freeze a dashboard-approved question and authority.
+
+        No arbitrary executable, file path, owner or scope ID grant is accepted.
+        The queued job is revalidated against the current trusted configuration
+        before execution; immutable authorization fields must match exactly.
+        """
+        key, scope, question, prompt, selected = self._parse_submission(data, probe)
+        filters = deepcopy(data.get("filters", {}))
+        if sanitize_payload(filters) != filters or sanitize_payload(selected) != selected:
+            raise ValueError("作业授权范围含不可持久化字段")
+        if sanitize_text(key) != key or sanitize_text(scope) != scope:
+            raise ValueError("作业编号或范围无效")
+        binding = self._job_binding()
+        payload = {
+            "request_id": key, "question": question, "scope_id": scope,
+            "model": self.model.model, "prompt": prompt, "selected_scope": selected,
+            "scope_hash": self._digest(selected), "binding_hash": binding,
+            "timeout": self.timeout, "budget": deepcopy(self.budget),
+            "filters": filters, "filters_supplied": "filters" in data, "probe": probe,
+        }
+        # Fingerprint includes exact selected grant, content, controls. Retain
+        # request-id semantics for durable duplicate suppression.
+        fingerprint = self._digest(payload)
+        payload["fingerprint"] = fingerprint
+        if sanitize_payload(payload) != payload:
+            raise ValueError("作业字段不可安全持久化")
+        return payload
+
+    async def execute_job(self, claim, store, cancelled):
+        """Run one leased attempt using existing R2 parsing/retrieval pipeline.
+
+        Every mutable per-run field lives in a private Thinker child. There is
+        no new Archive constructor/recovery sweep for a worker, and archived
+        transitions use the store's transactional lease fence.
+        """
+        key, token = claim["job_id"], claim["token"]
+        run_id = claim["run_id"]
+        bound = store.bound_archive(key, token)
+        payload = claim["payload"]
+
+        def dispatch_marker(_alias):
+            try:
+                return store.may_dispatch(key, token)
+            except Exception:
+                raise JobStoreUnavailable("作业派发记录不可用") from None
+
+        try:
+            if type(payload["probe"]) is not bool or type(payload["filters_supplied"]) is not bool:
+                raise ValueError
+            body = {"request_id": payload["request_id"]}
+            if not payload["probe"]:
+                body.update(question=payload["question"], scope_id=payload["scope_id"],
+                            system_prompt=payload["prompt"])
+                if payload["filters_supplied"]:
+                    body["filters"] = payload["filters"]
+            current = self.prepare_job(body, probe=payload["probe"])
+            if current != payload or claim["timeout"] != current["timeout"]:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OverflowError):
+            # Configuration drift, an invalid stored job, or revoked authority
+            # may not cause a model call. Preserve an actionable static category.
+            await asyncio.to_thread(bound.transition, run_id, "failed",
+                                    error_code="job_authority_changed",
+                                    error="作业授权范围或执行配置已变化，请重新提交")
+            return
+        worker = Thinker(self.source.parent, self.owner,
+                         [(alias, copy(model)) for alias, model in self.clients],
+                         deepcopy(self.scopes), current["timeout"], deepcopy(self.rates),
+                         current["prompt"], deepcopy(current["budget"]),
+                         archive=bound, before_dispatch=dispatch_marker)
+        worker.job_id = run_id
+        worker.job_started = time.monotonic()
+        worker.cancel_signal = cancelled
+        # The scheduler, not a browser request, owns and awaits the attempt.
+        await worker._run(run_id, current["selected_scope"], current["question"],
+                          current["prompt"], cancelled)
+
     async def request(self, method, name, params, data):
         if self.closed:
             raise KeyError(name)
+        if self.scheduler is not None:
+            self.scheduler.start()
+            if name == "jobs" or name.startswith("job_"):
+                return await self.scheduler.request(method, name, params, data)
+            if method == "POST" and name in ("submit", "probe"):
+                return await self.scheduler.legacy_submit(data, probe=(name == "probe"))
+            if method == "GET" and name == "result":
+                # A legacy client polls the stable job id returned as run_id.
+                try:
+                    return await self.scheduler.legacy_result(params.get("run_id", ""))
+                except KeyError:
+                    pass  # archived pre-scheduler run remains available
+            if method == "POST" and name == "cancel":
+                if (not isinstance(data, dict) or set(data) != {"run_id"}
+                        or not isinstance(data["run_id"], str)
+                        or not re.fullmatch("[a-f0-9]{32}", data["run_id"])):
+                    raise ValueError("作业编号无效")
+                try:
+                    return await self.scheduler.legacy_cancel(data["run_id"])
+                except KeyError:
+                    pass
+        elif name == "job_status" and method == "GET":
+            return {"enabled": False}
         if method == "GET":
             if name == "status":
-                return {"enabled": True, "model": sanitize_text(self.model.model),
+                if self.scheduler is not None:
+                    legacy = await self.scheduler.legacy_state()
+                    job_busy, active_run_id = legacy["busy"], legacy["active_run_id"]
+                else:
+                    job_busy, active_run_id = self.busy, self.job_id if self.busy else None
+                return {"enabled": True, "jobs_enabled": self.scheduler is not None,
+                        "model": sanitize_text(self.model.model),
                         "system_prompt": self.prompt,
                         "fallback": sanitize_text(self.clients[1][1].model) if len(self.clients) > 1 else None,
-                        "scopes": list(self.scopes), "busy": self.busy,
-                        "active_run_id": self.job_id if self.busy else None,
+                        "scopes": list(self.scopes), "busy": job_busy,
+                        "active_run_id": active_run_id,
                         "limits": dict(self.budget),
                         "scope_options": {key: memory_access.scope_ui(scope)
                                           for key, scope in self.scopes.items() if not _legacy(scope)}}
@@ -133,7 +280,37 @@ class Thinker:
                 await asyncio.to_thread(self.archive.cancel, key, **sanitize_payload(details))
                 result = await asyncio.to_thread(self.archive.read, key)
                 return {"run_id": key, "status": result["status"]}
-        probe = name == "probe"
+        key, scope, question, prompt, selected = self._parse_submission(data, name == "probe")
+        # Legacy request idempotence remains compatible with existing archives.
+        if selected is not None and not _legacy(selected):
+            parameters = json.dumps(sanitize_payload({
+                "prompt": prompt, "scope": selected, "budget": self.budget,
+            }), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            fingerprint = hashlib.sha256(parameters.encode()).hexdigest()
+        else:
+            fingerprint = hashlib.sha256(prompt.encode()).hexdigest() if prompt else ""
+        async with self.guard:
+            if self.closed:
+                raise KeyError(name)
+            ticket, fresh = await asyncio.to_thread(
+                self.archive.reserve, key, scope, question, self.model.model, self.busy, fingerprint
+            )
+            if fresh:
+                self.job_id = ticket["run_id"]
+                self.cancel_signal = asyncio.Event()
+                self.active_attempts = []
+                self.active_logical_calls = 0
+                self.active_retrieval_details = None
+                self.job_started = time.monotonic()
+                self.active = asyncio.create_task(
+                    self._run(self.job_id, selected, question, prompt, self.cancel_signal),
+                    context=contextvars.Context()
+                )
+            return ticket
+
+    def _parse_submission(self, data, probe):
+        if not isinstance(data, dict):
+            raise ValueError("参数类型不正确")
         selected = None
         if probe:
             if set(data) != {"request_id"}:
@@ -161,32 +338,7 @@ class Thinker:
         if not _ID.fullmatch(key) or not 1 <= len(question) <= 1000:
             raise ValueError("请求编号或问题长度无效")
         question = sanitize_text(question)
-        # Legacy request idempotence remains compatible with existing archives.
-        if selected is not None and not _legacy(selected):
-            parameters = json.dumps(sanitize_payload({
-                "prompt": prompt, "scope": selected, "budget": self.budget,
-            }), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            fingerprint = hashlib.sha256(parameters.encode()).hexdigest()
-        else:
-            fingerprint = hashlib.sha256(prompt.encode()).hexdigest() if prompt else ""
-        async with self.guard:
-            if self.closed:
-                raise KeyError(name)
-            ticket, fresh = await asyncio.to_thread(
-                self.archive.reserve, key, scope, question, self.model.model, self.busy, fingerprint
-            )
-            if fresh:
-                self.job_id = ticket["run_id"]
-                self.cancel_signal = asyncio.Event()
-                self.active_attempts = []
-                self.active_logical_calls = 0
-                self.active_retrieval_details = None
-                self.job_started = time.monotonic()
-                self.active = asyncio.create_task(
-                    self._run(self.job_id, selected, question, prompt, self.cancel_signal),
-                    context=contextvars.Context()
-                )
-            return ticket
+        return key, scope, question, prompt, selected
 
     async def _run(self, key, scope, question, prompt, cancelled):
         attempts = self.active_attempts
@@ -237,7 +389,12 @@ class Thinker:
                 if status != "running" and not details.get("retrieval_stop_reason"):
                     details["retrieval_stop_reason"] = fields.get("stop_reason") or status
             details.update(fields)
-            return await asyncio.to_thread(self.archive.transition, key, status, **sanitize_payload(details))
+            try:
+                return await asyncio.to_thread(self.archive.transition, key, status, **sanitize_payload(details))
+            except Exception:
+                if self.before_dispatch is not None:
+                    raise JobStoreUnavailable("作业档案状态不可用") from None
+                raise
 
         async def finish_timeout():
             await update("timed_out", stop_reason="timeout",
@@ -331,7 +488,7 @@ class Thinker:
                 start_index = 1 if any(attempt.get("fallback") for attempt in attempts) else 0
                 message, live = await operation(inference.invoke(
                     self.clients, self.rates, payload, attempts, probe, deadline,
-                    should_stop=stopped, start_index=start_index,
+                    should_stop=stopped, start_index=start_index, before_dispatch=self.before_dispatch,
                 ))
                 if not live:
                     return
@@ -408,6 +565,10 @@ class Thinker:
                     return
                 await update("completed", **answer)
                 return
+        except JobStoreUnavailable:
+            # The scheduler records the failure and halts new claims; a job
+            # whose request may have been sent is never automatically retried.
+            raise
         except retrieval.ResponseError as exc:
             # Only stable known error codes and static, safe diagnostic text
             # enter the archive; never persist the malformed model response.
@@ -419,6 +580,8 @@ class Thinker:
                         await finish_timeout()
                 else:
                     await update("failed", error_code=exc.code, error=str(exc))
+            except JobStoreUnavailable:
+                raise
             except Exception:
                 LOG.error("思考档案写入失败")
         except Exception:
@@ -431,10 +594,15 @@ class Thinker:
                     else:
                         await update("failed", error="未提供模型密钥" if missing else
                                      "材料读取、模型调用或结果核验失败")
+            except JobStoreUnavailable:
+                raise
             except Exception:
                 LOG.error("思考档案写入失败")
 
     async def close(self):
+        if self.scheduler is not None:
+            # Drain/cancel the scheduler before closing host-owned services.
+            await self.scheduler.close()
         async with self.guard:
             self.closed = True
             if self.busy:

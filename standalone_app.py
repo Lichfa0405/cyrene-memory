@@ -250,6 +250,11 @@ class LocalChat:
             from .thinker import build
             self.thinker = build(data_dir, self.actor, opts, models, factory=ChatModel)
 
+    def start(self):
+        """Start optional service-owned background workers."""
+        if self.thinker is not None:
+            self.thinker.start()
+
     def _event(self, session, text=""):
         if not isinstance(session, str) or not _SESSION.fullmatch(session):
             raise ValueError("会话编号无效，请尝试开启新会话。")
