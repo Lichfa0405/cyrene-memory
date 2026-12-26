@@ -78,8 +78,12 @@ def test_read_only_and_scope(db, monkeypatch):
     def checked(*args, **kwargs):
         assert kwargs["uri"] is True and args[0].endswith("?mode=ro")
         conn = connect(*args, **kwargs)
-        with pytest.raises(sqlite3.OperationalError):
-            conn.execute("DELETE FROM tasks")
+        # Probe on a separate read-only connection: a failed DELETE can leave
+        # the implicitly-started transaction open under Python 3.12 sqlite3,
+        # which would make snapshot's explicit BEGIN fail for the wrong reason.
+        with closing(connect(*args, **kwargs)) as probe:
+            with pytest.raises(sqlite3.OperationalError):
+                probe.execute("DELETE FROM tasks")
         connections.append(conn)
         return conn
 
