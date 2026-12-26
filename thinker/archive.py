@@ -14,6 +14,10 @@ _ACTIVE = ("accepted", "running")
 _TERMINAL = {"completed", "insufficient", "failed", "timed_out", "interrupted", "cancelled"}
 
 
+class ArchiveIntegrityError(ValueError):
+    """The archive or a companion file failed an identity check."""
+
+
 class Archive:
     def __init__(self, directory, owner, *, jobs_enabled=False, persistent=False):
         self.owner = owner
@@ -58,7 +62,7 @@ class Archive:
     def _check(self):
         info = self.path.lstat()
         if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
-            raise ValueError("档案必须是独立普通文件")
+            raise ArchiveIntegrityError("档案必须是独立普通文件")
         for suffix in ("-journal", "-wal", "-shm"):
             side = self.path.with_name(self.path.name + suffix)
             try:
@@ -75,13 +79,13 @@ class Archive:
                 except FileNotFoundError:
                     continue
             if not stat.S_ISREG(side_info.st_mode) or side_info.st_nlink != 1:
-                raise ValueError("档案辅助文件无效")
+                raise ArchiveIntegrityError("档案辅助文件无效")
         return info.st_dev, info.st_ino
 
     @contextmanager
     def connect(self):
         if self._check() != self.identity:
-            raise ValueError("档案文件发生变化")
+            raise ArchiveIntegrityError("档案文件发生变化")
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw",
                                      uri=True, timeout=0.5)) as db, db:
             yield db

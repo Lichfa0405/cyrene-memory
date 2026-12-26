@@ -232,3 +232,34 @@ def test_localchat_enabled_legacy_routes_and_bridge_remain_available(tmp_path, m
             release.set()
             await chat.close()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("cause", ["peer_cancel", "busy_poll"])
+def test_dispatch_rechecks_after_marker(tmp_path, cause):
+    fixture_db(tmp_path / "cyrene_memory.db")
+
+    async def run():
+        calls = []
+        app = build(tmp_path, OWNER, settings(), {"stub": Stub(calls)})
+        try:
+            task, store = claim(app, app.prepare_job(BODY))
+            mark = store.may_dispatch
+            marked = []
+
+            def interrupt(job, token):
+                assert mark(job, token)
+                if cause == "peer_cancel":
+                    store.cancel(job)
+                else:
+                    app.scheduler.error = "database_busy"
+                marked.append(job)
+                return True
+
+            store.may_dispatch = interrupt
+            await app.execute_job(task, store, asyncio.Event())
+            assert marked == [task["job_id"]]
+            assert not calls
+        finally:
+            await app.close()
+
+    asyncio.run(run())

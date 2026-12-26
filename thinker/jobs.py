@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .archive import ArchiveIntegrityError
 from .job_store import JobStore
 from .privacy import sanitize_payload
 
@@ -99,6 +100,9 @@ class Scheduler:
     async def _db(self, operation, *args, **kwargs):
         try:
             return await asyncio.to_thread(operation, *args, **kwargs)
+        except ArchiveIntegrityError:
+            self._halt()
+            raise
         except (KeyError, ValueError):
             # Bad request, missing job, or changed attempt are expected and
             # must not halt the dispatcher. DB methods must propagate SQLite
@@ -162,6 +166,9 @@ class Scheduler:
                     # Restart at reconciliation, never resume a stale claim.
                     await self._poll()
                 except _Busy:
+                    # Another request may have halted us while _poll awaited SQLite.
+                    if self.closed or not self.healthy:
+                        return
                     busy_polls += 1
                     self.error = "database_busy"
                     if busy_polls >= _MAX_BUSY_POLLS:

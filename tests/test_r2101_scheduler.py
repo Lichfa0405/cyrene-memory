@@ -367,3 +367,48 @@ def test_inflight_busy_goes_to_review_without_replay(tmp_path, monkeypatch):
             await scheduler.close()
             lock.close()
     asyncio.run(test())
+
+
+def test_archive_identity_failure_halts_on_read(tmp_path):
+    async def run():
+        scheduler = new(SyntheticThinker(tmp_path))
+        try:
+            path = scheduler.thinker.archive.path
+            path.rename(tmp_path / "previous.db")
+            path.touch()
+            with pytest.raises(ValueError, match="档案文件发生变化"):
+                await scheduler._db(scheduler.store.list)
+            assert not scheduler.healthy
+            assert scheduler.error == "database_unavailable"
+        finally:
+            await scheduler.close()
+
+    asyncio.run(run())
+
+
+def test_late_busy_does_not_clear_halt(tmp_path, monkeypatch):
+    from thinker.jobs import _Busy
+
+    async def run():
+        scheduler = new(SyntheticThinker(tmp_path))
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def poll():
+            entered.set()
+            await release.wait()
+            raise _Busy("busy")
+
+        monkeypatch.setattr(scheduler, "_poll", poll)
+        try:
+            scheduler.start()
+            await asyncio.wait_for(entered.wait(), 2)
+            scheduler._halt()
+            release.set()
+            await asyncio.wait_for(scheduler.task, 2)
+            assert scheduler.error == "database_unavailable"
+            assert not scheduler.healthy
+        finally:
+            release.set()
+            await scheduler.close()
+
+    asyncio.run(run())
