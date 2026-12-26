@@ -1,0 +1,26 @@
+{
+  "frozen_test_commit": "695fa8e7163fca56cb68ee458e82279ab4c40110",
+  "test_sha256": "497a2e43706e6ad90f03a92c4ae0db95b6792f1abc2b139cfb864a610ab0a4a2",
+  "baseline_sha": "53c3ac1fe2836a7003d437334e948fdb7d41a84c",
+  "candidate_sha": "764713c1975bb1477211a03e4ebcfbc3e3396892",
+  "candidate_tree": "5dc54e1624fa95ecf5e5c33754a4a8ec6fca7fdd",
+  "baseline": {
+    "passed": 8,
+    "failed": 6,
+    "failures": [
+      "tests/test_r203_fix01_blind.py::test_f01_zero_budget_normal_final",
+      "tests/test_r203_fix01_blind.py::test_f02_zero_budget_uncertainty_legal_example",
+      "tests/test_r203_fix01_blind.py::test_f04_last_round_switches_to_final",
+      "tests/test_r203_fix01_blind.py::test_f05_authorized_original_capability_and_fresh_holdout",
+      "tests/test_r203_fix01_blind.py::test_f06_no_usable_link_conservative_end",
+      "tests/test_r203_fix01_blind.py::test_f07_diagnostics_are_distinct"
+    ]
+  },
+  "candidate": {
+    "passed": 14,
+    "failed": 0,
+    "failures": []
+  },
+  "command": "python -m pytest -q tests/test_r203_fix01_blind.py",
+  "scope": "Frozen synthetic case; scripted model transport. No real model, real memory or paid API."
+}

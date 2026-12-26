@@ -1,0 +1,20 @@
+{
+  "frozen_test_commit": "aab6ac08f8a72c342fd575eeed42e271e157a645",
+  "test_path": "tests/test_r203_fix02_blind.py",
+  "test_sha256": "5e7a3965bf5d843b0e8cd759bcbdef052f2ff5af24d8fbd16c728ade78e86a6b",
+  "baseline": "1782bb34303dfd7300aa3b6eef6d1ba0aea4bf86",
+  "candidate": "d75e68b316088dc51eec55dc191dc28e6015aa79",
+  "candidate_tree": "cdcb4e5127cff0ad064571bb2d0bee28da61160a",
+  "baseline_passed": 14,
+  "baseline_failed": 4,
+  "baseline_failed_tests": [
+    "test_G03_N4_equivalent_new_evidence_then_empty_still_answers",
+    "test_G04_keyword_miss_then_bounded_model_anchor_recovery",
+    "test_G05_repeat_then_final",
+    "test_G09_final_phase_query_denied_no_db_dispatch"
+  ],
+  "candidate_passed": 18,
+  "candidate_failed": 0,
+  "candidate_log": "..................                                                       [100%]\n18 passed in 1.20s",
+  "synthetic_only": true
+}

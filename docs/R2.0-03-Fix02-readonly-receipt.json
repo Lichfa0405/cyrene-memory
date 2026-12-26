@@ -1,0 +1,278 @@
+{
+  "archive_completed_rows": 1,
+  "boundary": "Network namespace not required for this offline stub; Python audit denies connect/process. Demonstrates fixture isolation only, not a production process audit.",
+  "database_opens": [
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "ro",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": true,
+      "target": "/data/cyrene_memory.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "rw",
+      "opened": true,
+      "phase": "thinker",
+      "query_only_enabled": false,
+      "target": "/data/thinker.db",
+      "uri": true
+    },
+    {
+      "mode": "ro",
+      "opened": true,
+      "phase": "explicit-negative-probes",
+      "query_only_enabled": false,
+      "target": "/data/cyrene_memory.db",
+      "uri": true
+    },
+    {
+      "mode": "ro",
+      "opened": false,
+      "phase": "explicit-negative-probes",
+      "query_only_enabled": false,
+      "target": "<synthetic live source>",
+      "uri": true
+    },
+    {
+      "mode": "ro",
+      "opened": false,
+      "phase": "explicit-negative-probes",
+      "query_only_enabled": false,
+      "target": "<synthetic other db>",
+      "uri": true
+    }
+  ],
+  "fixture": "synthetic WAL source and independent SQLite backup",
+  "isolation": "bubblewrap minimal read-only mounts; no host root or process filesystem; archive separate",
+  "live_source_advanced_after_snapshot": true,
+  "negative_probes": [
+    {
+      "error": "SQLITE_READONLY",
+      "probe": "sqlite-mode-ro-update-query-only-off"
+    },
+    {
+      "errno": "EROFS",
+      "probe": "os-open-write"
+    },
+    {
+      "error": "SQLITE_CANTOPEN",
+      "probe": "live-source"
+    },
+    {
+      "error": "SQLITE_CANTOPEN",
+      "probe": "other-db"
+    }
+  ],
+  "paid_api_calls": 0,
+  "snapshot_after": {
+    "logical_sha256": "da4249ba757987300f12e4b36b35b93e4ab9438d4063add06e444f298964d2e0",
+    "physical_sha256": "4ef836052bfb1d0c42e8d49d60c3406cdd193809bae51b7ac5668f457e0ed17c"
+  },
+  "snapshot_before": {
+    "logical_sha256": "da4249ba757987300f12e4b36b35b93e4ab9438d4063add06e444f298964d2e0",
+    "physical_sha256": "4ef836052bfb1d0c42e8d49d60c3406cdd193809bae51b7ac5668f457e0ed17c"
+  },
+  "snapshot_unchanged": true,
+  "sql_write_attempts": [
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_CREATE_TABLE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_CREATE_INDEX",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_CREATE_INDEX",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_INSERT",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "thinker",
+      "target": "/data/thinker.db"
+    },
+    {
+      "database": "main",
+      "operation": "SQLITE_UPDATE",
+      "phase": "explicit-negative-probes",
+      "target": "/data/cyrene_memory.db"
+    }
+  ],
+  "status": "completed"
+}
