@@ -62,7 +62,8 @@ class Reply(dict):
 class Model:
     model = "fixture-only"
     def __init__(self, hold=()):
-        self.shared = {"calls": [], "gates": {q: asyncio.Event() for q in hold},
+        self.shared = {"calls": [], "completions": [],
+                       "gates": {q: asyncio.Event() for q in hold},
                        "active": 0, "peak": 0}
 
     async def complete(self, messages, tools=None, **kw):
@@ -75,6 +76,7 @@ class Model:
         try:
             if q in state["gates"]:
                 await state["gates"][q].wait()
+            state["completions"].append(q)
             return Reply(content=json.dumps(ANS))
         finally:
             state["active"] -= 1
@@ -133,6 +135,33 @@ def exercise(f):
     asyncio.run(f())
 
 
+def committed_claims(path, *, all_completed=False):
+    """Read actual persisted attempt INSERT order, independent of workers.
+
+    The store inserts the attempt inside its serialized BEGIN IMMEDIATE
+    claim transaction. Its SQLite rowid orders these durable inserts (no
+    timestamp ties); a separate read-only connection sees only committed rows.
+    Neither model arrival order nor completion order establishes this FIFO.
+    """
+    uri = (path / "thinker.db").resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        rows = db.execute("""
+            SELECT a.rowid, a.job_id, j.request_id, a.attempt_no,
+                   a.status, a.may_dispatch
+            FROM thinker_job_attempts a LEFT JOIN thinker_jobs j
+                ON j.job_id = a.job_id ORDER BY a.rowid
+        """).fetchall()
+    assert len({row[0] for row in rows}) == len(rows)
+    if all_completed:
+        assert all(row[4:] == ("completed", 1) for row in rows)
+    return [row[1:4] for row in rows]
+
+
+def expected_claims(job_ids, labels):
+    return [(job_id, f"case-{label}", 1)
+            for job_id, label in zip(job_ids, labels, strict=True)]
+
+
 def test_J02_fifo_and_J18_idle(tmp_path):
     seed(tmp_path)
     async def run():
@@ -147,10 +176,13 @@ def test_J02_fifo_and_J18_idle(tmp_path):
             jb, jc = await submit(a, "B"), await submit(a, "C")
             assert (await detail(a, jb))["status"] == "queued"
             assert (await detail(a, jc))["status"] == "queued"
+            assert committed_claims(tmp_path) == expected_claims([ja], "A")
             m.release("Exhibit A")
             for j in (ja, jb, jc):
                 assert (await terminal(a, j))["status"] == "completed"
             assert m.calls == ["Exhibit A", "Exhibit B", "Exhibit C"]
+            assert committed_claims(tmp_path, all_completed=True) == expected_claims([ja, jb, jc], "ABC")
+            assert m.shared["completions"] == m.calls
             await asyncio.sleep(.15)
             assert m.calls == ["Exhibit A", "Exhibit B", "Exhibit C"]
             assert m.shared["peak"] == 1
@@ -183,23 +215,68 @@ def test_J03_expedite_and_J06_cancel_queued(tmp_path):
     exercise(run)
 
 
-def test_J04_concurrency(tmp_path):
+@pytest.mark.parametrize("slow_a", [False, True], ids=["normal", "B-arrives-first"])
+def test_J04_concurrency(tmp_path, monkeypatch, slow_a):
     seed(tmp_path)
     async def run():
         m = Model(["Exhibit A", "Exhibit B"])
         a = app(tmp_path, m, concurrency=2)
+        allow_a = asyncio.Event()
+        a_waiting = asyncio.Event()
+        if slow_a:
+            # Delay only A's pre-model execution, *after* its real claim.
+            # Both scheduler workers remain concurrent; the normal store,
+            # inference path and dispatch fencing are exercised unchanged.
+            execute = a.execute_job
+
+            async def delayed_execute(claim, store, cancelled):
+                if claim["payload"]["question"] == "Exhibit A":
+                    a_waiting.set()
+                    await allow_a.wait()
+                return await execute(claim, store, cancelled)
+
+            monkeypatch.setattr(a, "execute_job", delayed_execute)
         try:
             js = [await submit(a, i) for i in "ABCD"]
+            if slow_a:
+                await asyncio.wait_for(a_waiting.wait(), timeout=8)
+                await entered(m, "Exhibit B")
+                # B arrived while A is still preparing; the actual claim
+                # transactions nevertheless committed A, then B.
+                assert m.calls == ["Exhibit B"]
+                assert committed_claims(tmp_path) == expected_claims(js[:2], "AB")
+                assert [(await detail(a, j))["status"] for j in js[2:]] == [
+                    "queued", "queued"]
+                allow_a.set()
             await entered(m, "Exhibit A")
             await entered(m, "Exhibit B")
-            await asyncio.sleep(.12)
-            assert m.calls == ["Exhibit A", "Exhibit B"]
+            assert committed_claims(tmp_path) == expected_claims(js[:2], "AB")
+            # Arrival order is not a FIFO contract at concurrency=2.
+            assert sorted(m.calls) == ["Exhibit A", "Exhibit B"]
+            if slow_a:
+                assert m.calls == ["Exhibit B", "Exhibit A"]
+            assert m.shared["active"] == m.shared["peak"] == 2
+            assert m.shared["completions"] == []
             assert [(await detail(a, j))["status"] for j in js[2:]] == ["queued", "queued"]
+            if slow_a:
+                # Make model completion independently observable: despite
+                # arriving second, A can finish while B is still held.
+                m.release("Exhibit A")
+                assert (await terminal(a, js[0]))["status"] == "completed"
+                assert m.shared["completions"][0] == "Exhibit A"
+                assert "Exhibit B" not in m.shared["completions"]
             m.release_all()
             for j in js:
                 assert (await terminal(a, j))["status"] == "completed"
+            assert committed_claims(tmp_path, all_completed=True) == expected_claims(js, "ABCD")
+            expected = ["Exhibit A", "Exhibit B", "Exhibit C", "Exhibit D"]
+            assert sorted(m.calls) == expected
+            # A completion is distinct from arrival and may also be out
+            # of order. Require each exactly once, no order constraint.
+            assert sorted(m.shared["completions"]) == expected
             assert len(m.calls) == 4 and m.shared["peak"] == 2
         finally:
+            allow_a.set()
             m.release_all()
             await a.close()
     exercise(run)

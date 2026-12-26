@@ -1,0 +1,608 @@
+{
+  "shas": {
+    "main": "d9a472098f934b0b7d5fa708f180ec9cdfef4377",
+    "before": "38e4b90c36932ea29004764e186b9d45f2f70413",
+    "candidate": "fc6091554e45e1993b31f4588d67bf1b3ffc29b4"
+  },
+  "python": "3.12.16",
+  "pytest": "9.0.2",
+  "core": "e053e330fcfae5580cab304b16649bc54560533d",
+  "command": [
+    "python",
+    "-m",
+    "pytest",
+    "-q",
+    "<group>",
+    "--tb=no",
+    "-r",
+    "fE"
+  ],
+  "results": {
+    "main": [
+      {
+        "group": "tests",
+        "summary": "8 failed, 373 passed, 4 warnings, 2 subtests passed in 19.17s",
+        "failures": [
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ],
+        "passed": 373,
+        "failed": 8,
+        "log_sha256": "aecdaac27bfadd77761c5b486597d988c92f5c258ca5368888f43e7403c6c89b",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "test_reader.py",
+        "summary": "no tests ran in 0.01s",
+        "failures": [],
+        "passed": 0,
+        "failed": 0,
+        "log_sha256": "a76c54a6ccf0d022c4f7feadf6e0a911f73f0276a7817c6a558120bd024ee0d2",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/everos_adapter",
+        "summary": "4 passed in 0.04s",
+        "failures": [],
+        "passed": 4,
+        "failed": 0,
+        "log_sha256": "a00d95dfbc084b6eb22229f4a5b545b4452162a59797c0faa121535a79212580",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/binding",
+        "summary": "10 passed in 0.19s",
+        "failures": [],
+        "passed": 10,
+        "failed": 0,
+        "log_sha256": "334a936299bc4b9e372fed631ba727e9c025776e4d85e8cd89b1475257ab4d01",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/policy",
+        "summary": "13 passed, 168 subtests passed in 0.05s",
+        "failures": [],
+        "passed": 13,
+        "failed": 0,
+        "log_sha256": "a6c465f97ac84459459f77f759657c64940488eb4fbd5604612faa01212e1f74",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/recall",
+        "summary": "15 passed, 4 subtests passed in 0.23s",
+        "failures": [],
+        "passed": 15,
+        "failed": 0,
+        "log_sha256": "2a4feb69f76b6debdb0455a29f4dfbdbdf4f3a5874b6832d2689bbb4ce782133",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/schema",
+        "summary": "34 passed, 4 subtests passed in 0.23s",
+        "failures": [],
+        "passed": 34,
+        "failed": 0,
+        "log_sha256": "e810ca3bf772ac0c5adc169ba071b6f853a9cbf56845a22425e40cf973981dc0",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/sharing",
+        "summary": "19 passed in 1.23s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "458e7bf9eee29c6aa9db808c343568820297f5affe381fe4f89ebee5ddec1e79",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/transition",
+        "summary": "16 passed in 0.26s",
+        "failures": [],
+        "passed": 16,
+        "failed": 0,
+        "log_sha256": "e11a8d55d61f616a2031f58a19cb409785bc4c867f1dff819a85e06d3405e050",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/wiring",
+        "summary": "14 failed, 3 passed, 11 subtests passed in 0.12s",
+        "failures": [
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        "passed": 3,
+        "failed": 14,
+        "log_sha256": "1807eb9f3f924a4060e59cc5414076ea2b8ddc3c40399fd8c9ae6408da173f96",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/writeback",
+        "summary": "19 passed in 1.26s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "0a100cbeb73467ec208abafec5aa3a0f17289fe29e7503f90f0dc9700ff0beb7",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      }
+    ],
+    "before": [
+      {
+        "group": "tests",
+        "summary": "8 failed, 417 passed, 4 warnings, 2 subtests passed in 26.70s",
+        "failures": [
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ],
+        "passed": 417,
+        "failed": 8,
+        "log_sha256": "dac6738ea44d62c798167bb1fd24af3d423006854112663d6f5a1bed5127af42",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "test_reader.py",
+        "summary": "no tests ran in 0.01s",
+        "failures": [],
+        "passed": 0,
+        "failed": 0,
+        "log_sha256": "a76c54a6ccf0d022c4f7feadf6e0a911f73f0276a7817c6a558120bd024ee0d2",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/everos_adapter",
+        "summary": "4 passed in 0.04s",
+        "failures": [],
+        "passed": 4,
+        "failed": 0,
+        "log_sha256": "a00d95dfbc084b6eb22229f4a5b545b4452162a59797c0faa121535a79212580",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/binding",
+        "summary": "10 passed in 0.20s",
+        "failures": [],
+        "passed": 10,
+        "failed": 0,
+        "log_sha256": "463ab729dff946035d45a5caf93b242c8a04f169983b028d6a4cae429efca324",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/policy",
+        "summary": "13 passed, 168 subtests passed in 0.04s",
+        "failures": [],
+        "passed": 13,
+        "failed": 0,
+        "log_sha256": "46bad817bff216c28bc181e1b99060dcf01540158bd8791b6f8ec9fe1a39e35b",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/recall",
+        "summary": "15 passed, 4 subtests passed in 0.24s",
+        "failures": [],
+        "passed": 15,
+        "failed": 0,
+        "log_sha256": "95cc198e78eeedf2d5dcdc1d862fd31c8d570a0b3c5d67c79dc4aa2b820a86fa",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/schema",
+        "summary": "34 passed, 4 subtests passed in 0.22s",
+        "failures": [],
+        "passed": 34,
+        "failed": 0,
+        "log_sha256": "4e2b3969b52dc567f8cd1ebeac9546fdfb405a93c8b9acd9e4c760f5503aed55",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/sharing",
+        "summary": "19 passed in 1.31s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "b632dd1b77ba4df421a47c586729c8fb69f2244eafaa732ecd697f1af5f34c0d",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/transition",
+        "summary": "16 passed in 0.31s",
+        "failures": [],
+        "passed": 16,
+        "failed": 0,
+        "log_sha256": "4d292a94f0165c02c50520f33a20b1eece312b4a14b6da4114725cbfd9f832c5",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/wiring",
+        "summary": "14 failed, 3 passed, 11 subtests passed in 0.13s",
+        "failures": [
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        "passed": 3,
+        "failed": 14,
+        "log_sha256": "323225d1df95126af4305637b96b7db213c67514daf9701d1a655099f1ad7114",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/writeback",
+        "summary": "19 passed in 1.16s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "97c1140bcdfa27de4ba423710c82a137f1233b95cf5b067c67700b3cb6bebd49",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      }
+    ],
+    "candidate": [
+      {
+        "group": "tests",
+        "summary": "8 failed, 419 passed, 4 warnings, 2 subtests passed in 29.18s",
+        "failures": [
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ],
+        "passed": 419,
+        "failed": 8,
+        "log_sha256": "c80f210c79cb4abc5a00782926d67bb8c41a58242ab32a8dcd6c827c39267f37",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "test_reader.py",
+        "summary": "no tests ran in 0.01s",
+        "failures": [],
+        "passed": 0,
+        "failed": 0,
+        "log_sha256": "a76c54a6ccf0d022c4f7feadf6e0a911f73f0276a7817c6a558120bd024ee0d2",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/everos_adapter",
+        "summary": "4 passed in 0.04s",
+        "failures": [],
+        "passed": 4,
+        "failed": 0,
+        "log_sha256": "a00d95dfbc084b6eb22229f4a5b545b4452162a59797c0faa121535a79212580",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/binding",
+        "summary": "10 passed in 0.22s",
+        "failures": [],
+        "passed": 10,
+        "failed": 0,
+        "log_sha256": "e173149ae4a7d07bf2a0a59558af27878c827af0bd7e82bda6c485ccd7a63e9f",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/policy",
+        "summary": "13 passed, 168 subtests passed in 0.05s",
+        "failures": [],
+        "passed": 13,
+        "failed": 0,
+        "log_sha256": "a6c465f97ac84459459f77f759657c64940488eb4fbd5604612faa01212e1f74",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/recall",
+        "summary": "15 passed, 4 subtests passed in 0.22s",
+        "failures": [],
+        "passed": 15,
+        "failed": 0,
+        "log_sha256": "c0d8b2203285332a54578730cb237e73562ed1b010016f295bb08d82a0b0407e",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/schema",
+        "summary": "34 passed, 4 subtests passed in 0.25s",
+        "failures": [],
+        "passed": 34,
+        "failed": 0,
+        "log_sha256": "7a42595b7aab4c1722a648e6be51fcc2c06c808fafef169a7d34e355c3eeb0a7",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/sharing",
+        "summary": "19 passed in 1.20s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "1a3737f043e8f8865beb784dd4fb46ee54deb47de1ed235c6ad0f7c0ba1893a7",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/transition",
+        "summary": "16 passed in 0.28s",
+        "failures": [],
+        "passed": 16,
+        "failed": 0,
+        "log_sha256": "055ec9ad5ed6c669d4523fdd0dd3f40f50f12200e9becc9ec3d0ee5ccc7e6327",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/wiring",
+        "summary": "14 failed, 3 passed, 11 subtests passed in 0.12s",
+        "failures": [
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        "passed": 3,
+        "failed": 14,
+        "log_sha256": "1807eb9f3f924a4060e59cc5414076ea2b8ddc3c40399fd8c9ae6408da173f96",
+        "exit_provenance": "pytest summary; parent aggregate interrupted before final exit receipt"
+      },
+      {
+        "group": "experiments/project_memory_plan/writeback",
+        "summary": "19 passed in 1.21s",
+        "failures": [],
+        "passed": 19,
+        "failed": 0,
+        "log_sha256": "d6d30253bf8a7cf4ccad9c20d2caa562992ba0a40c888193c712e82bc2396c41",
+        "exit_provenance": "observed 0 after reconnect"
+      }
+    ]
+  },
+  "totals": {
+    "main": {
+      "passed": 506,
+      "failed": 22
+    },
+    "before": {
+      "passed": 550,
+      "failed": 22
+    },
+    "candidate": {
+      "passed": 552,
+      "failed": 22
+    }
+  },
+  "comparisons": {
+    "main": {
+      "unchanged_failures": [
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ]
+      ],
+      "baseline_only": [],
+      "candidate_only": []
+    },
+    "before": {
+      "unchanged_failures": [
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ]
+      ],
+      "baseline_only": [],
+      "candidate_only": []
+    }
+  },
+  "interruption": {
+    "reason": "cloud exec transport disconnected before final candidate/writeback log and aggregate receipt; process stopped, no aggregate exit receipt recovered",
+    "retained": "all main and before groups; candidate tests and all experiment groups except last writeback",
+    "continued": "only missing candidate writeback, exact same interpreter/checkout/command, observed 0 exit and 19 passed",
+    "no_failed_group_rerun": true
+  },
+  "collection_or_runner_errors_observed_in_group_logs": []
+}
