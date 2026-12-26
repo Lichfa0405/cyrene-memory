@@ -244,6 +244,11 @@ class LocalChat:
         ]
         self.lock = asyncio.Lock()
         self.chat_lock = asyncio.Lock()
+        self.thinker = None
+        opts = settings.get("thinker")
+        if isinstance(opts, dict) and opts.get("enabled") is True:
+            from .thinker import build
+            self.thinker = build(data_dir, self.actor, opts, models)
 
     def _event(self, session, text=""):
         if not isinstance(session, str) or not _SESSION.fullmatch(session):
@@ -513,6 +518,17 @@ class LocalChat:
         return result
 
     async def dashboard(self, method, path, params, data):
+        # Only local token-authenticated requests reach this method. The bridge
+        # uses dashboard_locked and cannot dispatch these private endpoints.
+        prefix = PAGE_API_PREFIX + "/thinker_"
+        if path.startswith(prefix):
+            name = path[len(prefix):]
+            service = getattr(self, "thinker", None)
+            if service is None:
+                if method == "GET" and name == "status":
+                    return {"enabled": False}
+                raise KeyError(path)
+            return await service.request(method, name, params, data)
         async with self.lock:
             return await self._dispatch(method, path, params, data)
 
@@ -533,6 +549,8 @@ class LocalChat:
             self.context.request.reset(request)
 
     async def close(self):
+        if getattr(self, "thinker", None) is not None:
+            await self.thinker.close()
         pending = list(self.plugin._bg_tasks)
         await self.plugin.terminate()
         if pending:
