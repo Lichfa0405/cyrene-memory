@@ -29,6 +29,8 @@ SETTINGS = {
 
 async def respond(messages, tools=None, **kwargs):
     assert not tools
+    if messages == [{"role": "user", "content": "Reply with OK only."}]:
+        return {"content": "OK"}
     evidence = json.loads(messages[-1]["content"])["evidence"]
     assert [row["ref"] for row in evidence] == ["event:1", "event:2"]
     await asyncio.sleep(0.25)
@@ -49,7 +51,7 @@ async def screenshots(url):
             page = await browser.new_page(viewport={"width": 1420, "height": 940})
             await page.goto(url)
             await page.locator('[data-tab="thinker"]').click()
-            await page.locator("#panel-thinker textarea").fill("为什么上次改了方案，后来上线了吗？")
+            await page.get_by_label("思考问题").fill("为什么上次改了方案，后来上线了吗？")
             await page.get_by_role("button", name="开始思考").click()
             await page.get_by_text("没有部署回执，无法确认是否已经上线。", exact=True).wait_for()
             assert await page.locator("#panel-thinker blockquote").count() == 2
