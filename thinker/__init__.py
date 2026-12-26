@@ -252,7 +252,7 @@ class Thinker:
                 if not have:
                     await update("insufficient", unknown="指定范围内没有可引用的材料")
                     return
-                payload = retrieval.messages(question, reader.rows, prompt, self.budget, reader.rounds)
+                payload = reader.payload(question, prompt)
             else:
                 rows, live = await operation(asyncio.to_thread(evidence.snapshot, self.source, self.owner, scope))
                 if not live:
@@ -281,7 +281,8 @@ class Thinker:
                 if not live:
                     return
                 if attempts[-1].get("finish_reason") not in (None, "stop"):
-                    await update("failed", error="模型输出未正常结束，请检查结束原因")
+                    await update("failed", error_code="incomplete_output",
+                                 error="模型输出未正常结束，请检查结束原因")
                     return
                 if probe:
                     if (message.get("tool_calls") or message.get("function_call")
@@ -292,7 +293,13 @@ class Thinker:
                     answer = evidence.parse(message, rows)
                     retrieval.validate_inline_refs(answer, {row["ref"] for row in answer["sources"]})
                 else:
-                    action, parsed = retrieval.parse(message, reader.rows)
+                    # A final-only prompt is enforced at the dispatch
+                    # boundary; a model cannot self-authorize extra queries.
+                    # Exact repeated queries are recognized by the reader
+                    # before checking whether the anchor still has unseen data.
+                    action, parsed = retrieval.parse(
+                        message, reader.rows, allow_query=reader.can_query
+                    )
                     if action == "insufficient":
                         reader.stop_reason = "model_uncertain"
                         await update("insufficient", unknown="现有证据不足，无法确认")
@@ -320,7 +327,7 @@ class Thinker:
                         if not have:
                             await update("insufficient", unknown="追加检索未得到可用新证据，无法确认")
                             return
-                        payload = retrieval.messages(question, reader.rows, prompt, self.budget, reader.rounds)
+                        payload = reader.payload(question, prompt)
                         continue
                     answer = parsed
                     reader.stop_reason = "final"
@@ -330,6 +337,19 @@ class Thinker:
                     return
                 await update("completed", **answer)
                 return
+        except retrieval.ResponseError as exc:
+            # Only stable known error codes and static, safe diagnostic text
+            # enter the archive; never persist the malformed model response.
+            if reader is not None and exc.code == "final_only_query":
+                reader.stop_reason = reader.exhausted_reason
+            try:
+                if stopped():
+                    if not cancelled.is_set() and not self.closed:
+                        await finish_timeout()
+                else:
+                    await update("failed", error_code=exc.code, error=str(exc))
+            except Exception:
+                LOG.error("思考档案写入失败")
         except Exception:
             LOG.warning("思考作业未完成，未记录原始请求或响应")
             try:

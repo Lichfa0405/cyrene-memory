@@ -135,10 +135,12 @@ def test_retrieve_raw_then_latest_and_reconcile_total(fixture):
     ([query(keyword="nonexistent")], {}, "insufficient", "no_new_evidence", 1),
     ([query(from_ref="l2:1"), query(from_ref="l2:1")], {},
      "insufficient", "duplicate_query", 2),
+    # Fix01: an explicit forbidden query during final-only mode is a
+    # protocol violation, not a valid evidence-insufficient final answer.
     ([query(keyword="more")], {"retrieval": {"max_rounds": 0}},
-     "insufficient", "round_limit", 1),
+     "failed", "round_limit", 1),
     ([query(keyword="more")], {"retrieval": {"max_items": 1}},
-     "insufficient", "evidence_budget", 1),
+     "failed", "evidence_budget", 1),
     ([query(project="project-b")], {}, "failed", "query_rejected", 1),
     ([query(subject="other")], {}, "failed", "query_rejected", 1),
     ([query(sql="SELECT * FROM event_stream")], {}, "failed", "query_rejected", 1),
@@ -244,8 +246,9 @@ def test_fourth_unique_query_never_reads_db(fixture, monkeypatch):
                        query(refs=["event:3"]), query(keyword="fourth unique term"))
         app = service(fixture, model)
         result = await run(app)
-        assert result["status"] == "insufficient"
+        assert result["status"] == "failed"
         assert result["stop_reason"] == "round_limit"
+        assert result["error_code"] == "final_only_query"
         assert result["additional_rounds"] == 3
         assert len(reads) == 4 and len(result["retrieval_log"]) == 4
         assert model.complete.await_count == 4

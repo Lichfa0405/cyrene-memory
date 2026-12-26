@@ -16,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 
 from . import evidence
+from .privacy import sanitize_text
 
 SOURCES = ("event", "l0", "l1", "l2", "task", "relationship")
 _MAX_EPOCH = 253402300800
@@ -219,18 +220,6 @@ def _linked_candidates(db, owner, scope, grants, anchor, allowed, since, until):
     return set(scope.get("links", {}).get(anchor, [])) & same_project & allowed
 
 
-def _visible_link_refs(db, owner, refs, since, until):
-    # Validate actual owner/time in one bounded metadata-only query. The model
-    # can follow from_ref even for a long link list; do not expose unbounded IDs.
-    if not refs:
-        return []
-    ids = [int(ref.split(":", 1)[1]) for ref in sorted(refs)]
-    result = db.execute("""SELECT id FROM event_stream WHERE user_id = ?
-        AND created_at BETWEEN ? AND ? AND id IN (SELECT value FROM json_each(?))
-        ORDER BY created_at DESC, id ASC LIMIT 30""", (owner, since, until, json.dumps(ids)))
-    return [f"event:{row[0]}" for row in result]
-
-
 def _select_sql(kind, refs, owner, since, until, keyword, max_quote):
     table, id_col, time_col, text_col = _TABLES[kind]
     # Bound all dynamic arguments; the SQL fragments are fixed definitions above.
@@ -251,6 +240,80 @@ def _select_sql(kind, refs, owner, since, until, keyword, max_quote):
         args.append(keyword)
     return (f"SELECT ? AS kind, {id_expr} AS ref, ({time_col}) AS ts, "
             f"substr({quote_expr},1,?) AS quote FROM {table} WHERE {where}", args)
+
+
+def _visible_link_refs(db, owner, refs, since, until, max_chars):
+    """Archive only authorized, admissible link IDs, never raw text here."""
+    if not refs:
+        return []
+    sql, args = _select_sql("event", refs, owner, since, until, "", max_chars)
+    return [ref for ref, quote in db.execute(
+        f"SELECT ref, quote FROM ({sql}) ORDER BY ts DESC, ref ASC LIMIT 30", args
+    ) if _fits_redacted_quote(quote, max_chars)]
+
+
+def _fits_redacted_quote(quote, max_chars):
+    return (isinstance(quote, str) and bool(quote.strip()) and "\x00" not in quote
+            and len(sanitize_text(quote)) <= max_chars)
+
+
+def link_availability(path: Path, owner: str, scope: dict, refs, *,
+                      max_chars, max_items=30, exclude_refs=()) -> dict[str, bool]:
+    """Tell the model only whether each already-read anchor can be followed.
+
+    The caller supplies the *delivered* anchors and remaining evidence budget,
+    never an arbitrary model query. Recompute inside one read-only snapshot of
+    the effective run scope, not the narrower filters used to find the anchor.
+    A false value intentionally conflates missing, invalid, excluded, hidden,
+    and over-budget targets. No target ID, count, or reason escapes this API.
+
+    Simulate the same row limit, raw character admission, and redacted budget
+    used when following this anchor alone. Stop at the first usable new row.
+    Future changes to the DB can invalidate the hint; the actual followback
+    query rechecks authorization and uses any additional requested filters.
+    """
+    validate_request(owner, scope, {})
+    if not isinstance(refs, (list, tuple, set, frozenset)) or len(refs) > _MAX_REFS:
+        raise ValueError("invalid anchor list")
+    if not isinstance(exclude_refs, (list, tuple, set, frozenset)) or len(exclude_refs) > _MAX_GRANTS:
+        raise ValueError("invalid exclusion list")
+    for ref in (*refs, *exclude_refs):
+        _ref_kind(ref)
+    if type(max_chars) is not int or not 0 <= max_chars <= 1_000_000:
+        raise ValueError("invalid character budget")
+    if type(max_items) is not int or not 0 <= max_items <= _MAX_REFS:
+        raise ValueError("invalid query limit")
+    available = {ref: False for ref in refs}
+    if not max_chars or not max_items or not refs or is_legacy_scope(scope) or "event" not in scope["sources"]:
+        return available
+    kinds, since, until, project = _selection(scope, {})
+    grants = _project_grants(scope, project)
+    allowed = {ref for granted in grants.values() for ref in granted if _ref_kind(ref) in kinds}
+    excluded = set(exclude_refs)
+    anchors = [ref for ref in available if ref in allowed and ref in scope.get("links", {})]
+    if not anchors:
+        return available
+    with closing(sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
+        for anchor in anchors:
+            targets = _linked_candidates(db, owner, scope, grants, anchor, allowed, since, until) - excluded
+            if not targets:
+                continue
+            sql, args = _select_sql("event", targets, owner, since, until, "", max_chars)
+            remaining = max_chars
+            for _, _, _, quote in db.execute(
+                sql + " ORDER BY ts DESC, ref ASC LIMIT ?", [*args, max_items]
+            ):
+                if not isinstance(quote, str) or not quote.strip() or "\x00" in quote or len(quote) > remaining:
+                    continue
+                remaining -= len(quote)  # same admission as query()
+                # No previous row has been added to the model's evidence.
+                if _fits_redacted_quote(quote, max_chars):
+                    available[anchor] = True
+                    break
+        db.rollback()
+    return available
 
 
 def query(path: Path, owner: str, scope: dict, request: dict, *, limit=30,
@@ -315,7 +378,7 @@ def query(path: Path, owner: str, scope: dict, request: dict, *, limit=30,
             related = []
             if ref in scope.get("links", {}):
                 targets = _linked_candidates(db, owner, scope, grants, ref, allowed, since, until)
-                related = _visible_link_refs(db, owner, targets, since, until)
+                related = _visible_link_refs(db, owner, targets, since, until, max_chars)
             result.append({"ref": ref, "quote": quote, "version": version, "kind": kind,
                            "timestamp": timestamp, "related_refs": related})
             remaining -= len(quote)

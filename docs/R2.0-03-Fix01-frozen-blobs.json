@@ -1,0 +1,23 @@
+{
+  "baseline_sha": "53c3ac1fe2836a7003d437334e948fdb7d41a84c",
+  "candidate_sha": "764713c1975bb1477211a03e4ebcfbc3e3396892",
+  "candidate_tree": "5dc54e1624fa95ecf5e5c33754a4a8ec6fca7fdd",
+  "tested_changed_blobs": {
+    "docs/R2.0-03-Fix01-ab-replay.md": "a560384b865c0cdf0a0ee2d83e9e9055767cd298",
+    "docs/R2.0-03-Fix01-readonly-proof.md": "6679fd53b25a54521cc3ee8ca6d5c93bc90ddf94",
+    "tests/fix01_regression_compare.py": "fafc8820973e518244ecec1ae54526ebb31e840b",
+    "tests/r203_fix01_readonly_proof.py": "c8eda671766c537099a4102bd2617c95cf460a99",
+    "tests/test_fix01_loop.py": "52cd3cf1b677796325309cf423b7935b38d54ca5",
+    "tests/test_r203_acceptance.py": "8532e0be59959361260d81cd02519eac93c332db",
+    "tests/test_r203_fix01_blind.py": "5c8e0fd95f85c73d50eb9cbed73dc13281260bf0",
+    "tests/test_r203_fix01_readonly_proof.py": "f61649d602519dab17b4a8a3b14ea78a07a2b865",
+    "tests/test_r203_fix01_response.py": "6ac5cd77b20ab9e3b519cfa5503607052090a21d",
+    "tests/test_r203_loop.py": "40c8f181811badf7e8ceed8d8c636a14598aa89b",
+    "tests/test_r203_memory_access.py": "886c1d27c8f6a77a782d632783036ad2faa17e5e",
+    "thinker/__init__.py": "7ab53e3fbb16c688899ede4e2a5a118b3653faf1",
+    "thinker/memory_access.py": "8a3c91d0adf748698f6f159db3a7b48479ef4a52",
+    "thinker/response.py": "18a7bd1d83c960ba8db56a4d654366161473761d",
+    "thinker/retrieval.py": "f5d0594691254e9a6e557076edc5745979e32979"
+  },
+  "note": "Candidate report is documentation-only; verify these blobs match in the published branch."
+}

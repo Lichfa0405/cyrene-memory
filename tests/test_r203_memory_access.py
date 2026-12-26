@@ -173,3 +173,108 @@ def test_legacy_scope_still_supported(db):
     assert refs(m.query(db, OWNER, narrowed, {})) == ["event:2"]
     with pytest.raises(ValueError):
         m.narrow_scope(scope,{"project":"english-a"})
+
+
+def test_fix01_links_recomputed_in_effective_scope_not_narrow_anchor_query(db):
+    # A narrow source/keyword query may discover a summary while no event is
+    # selected in that particular request; the next turn can use the full run.
+    rows = m.query(db, OWNER, SCOPE, {"sources": ["l2"]})
+    assert refs(rows) == ["l2:1"]
+    assert rows[0]["related_refs"] == []
+    result = m.link_availability(db, OWNER, SCOPE, refs(rows), max_chars=200)
+    assert result == {"l2:1": True}
+    assert refs(m.query(db, OWNER, SCOPE, {"from_ref": "l2:1"}, max_chars=200)) == ["event:2", "event:1"]
+    assert m.link_availability(db, OWNER, SCOPE, refs(rows), max_chars=200,
+                               exclude_refs=["event:1", "event:2"]) == {"l2:1": False}
+    assert m.link_availability(db, OWNER, SCOPE, refs(rows), max_chars=0) == {"l2:1": False}
+
+
+@pytest.mark.parametrize("target", ["event:3", "event:4", "event:5", "event:10", "event:9", "event:8"])
+def test_fix01_no_capability_from_hidden_missing_or_inadmissible_link(db, target):
+    scope = deepcopy(SCOPE)
+    # Owner mismatch, time mismatch, different granted project, nonexistent,
+    # NUL, and oversized content all produce the identical false hint.
+    scope["projects"]["english-a"].append("event:10")
+    scope["links"]["l2:1"] = [target]
+    assert m.link_availability(db, OWNER, scope, ["l2:1", "task:1", "event:1"],
+                               max_chars=200) == {"l2:1": False, "task:1": False, "event:1": False}
+    assert m.query(db, OWNER, scope, {"from_ref": "l2:1"}, max_chars=200) == []
+    assert m.query(db, OWNER, scope, {"refs": ["l2:1"]}, max_chars=200)[0]["related_refs"] == []
+
+
+def test_fix01_anchor_scope_and_wrong_object(db):
+    expected = {"l2:1": False, "l2:2": False, "l2:999": False, "task:1": False}
+    anchors = list(expected)
+    # A run that excludes event cannot advertise or follow event links.
+    scope = m.narrow_scope(SCOPE, {"sources": ["l2", "task"]})
+    assert m.link_availability(db, OWNER, scope, anchors, max_chars=200) == expected
+    assert m.link_availability(db, OWNER, SCOPE, anchors, max_chars=200) == {**expected, "l2:1": True}
+    # Even if supplied by the caller, a foreign-owner or ungranted anchor
+    # returns false and cannot be followed.
+    assert m.link_availability(db, OWNER, SCOPE, ["l2:2", "l2:999"], max_chars=200) == {
+        "l2:2": False, "l2:999": False}
+    scope = m.narrow_scope(SCOPE, {"project": "english-b"})
+    assert m.link_availability(db, OWNER, scope, anchors, max_chars=200) == expected
+    legacy = {"event_ids": [1], "task_ids": [1], "since": 100, "until": 300}
+    assert m.link_availability(db, OWNER, legacy, ["task:1"], max_chars=200) == {"task:1": False}
+
+
+def test_fix01_link_availability_rechecks_changed_rows_and_uses_readonly(db, monkeypatch):
+    scope = deepcopy(SCOPE)
+    scope["links"]["l2:1"] = ["event:1"]
+    assert m.link_availability(db, OWNER, scope, ["l2:1"], max_chars=200) == {"l2:1": True}
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE event_stream SET user_id=? WHERE id=1", ("another-owner",))
+    before = sha256(db.read_bytes()).hexdigest()
+    original_connect = sqlite3.connect
+    connections = []
+
+    def checked(*args, **kwargs):
+        assert args[0] == db.resolve().as_uri() + "?mode=ro" and kwargs["uri"] is True
+        conn = original_connect(*args, **kwargs)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("UPDATE event_stream SET content='synthetic write attempt'")
+        conn.rollback()
+        connections.append(conn)
+        return conn
+
+    monkeypatch.setattr(m.sqlite3, "connect", checked)
+    assert m.link_availability(db, OWNER, scope, ["l2:1"], max_chars=200) == {"l2:1": False}
+    assert m.query(db, OWNER, scope, {"from_ref": "l2:1"}, max_chars=200) == []
+    assert len(connections) == 2 and sha256(db.read_bytes()).hexdigest() == before
+    for conn in connections:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+
+def test_fix01_redaction_growth_does_not_advertise_unusable_link(db):
+    scope = deepcopy(SCOPE)
+    scope["links"]["l2:1"] = ["event:1"]
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE event_stream SET content='password: x' WHERE id=1")
+    from thinker.privacy import sanitize_text
+    quote = m.query(db, OWNER, scope, {"from_ref":"l2:1"})[0]["quote"]
+    assert len(sanitize_text(quote)) > len(quote)
+    assert m.link_availability(db, OWNER, scope, ["l2:1"], max_chars=len(quote)) == {"l2:1": False}
+    assert m.link_availability(db, OWNER, scope, ["l2:1"], max_chars=len(sanitize_text(quote))) == {"l2:1": True}
+
+
+def test_fix01_link_hint_checks_later_admitted_row_after_redaction_growth(db):
+    scope = deepcopy(SCOPE)
+    scope["links"]["l2:1"] = ["event:1", "event:2"]
+    # Newest redacted quote won't fit but an older tiny quote still fits the
+    # raw admission budget. Simulate actual reader semantics, including limit.
+    # Repeated short credential labels cause
+    # enough redaction expansion to crowd the cumulative budget.
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE event_stream SET content=? WHERE id=2", ("password:x " * 40,))
+        conn.execute("UPDATE event_stream SET content='a' WHERE id=1")
+    from thinker.privacy import sanitize_text
+    rows = m.query(db, OWNER, scope, {"from_ref": "l2:1"})
+    budget = sum(len(r["quote"]) for r in rows)
+    assert len(sanitize_text(rows[0]["quote"])) > budget
+    assert len(sanitize_text(rows[1]["quote"])) <= budget
+    for room, expected in ((0, False), (1, False), (2, True)):
+        result = m.link_availability(db, OWNER, scope, ["l2:1"],
+                                     max_chars=budget, max_items=room)
+        assert result == {"l2:1": expected}

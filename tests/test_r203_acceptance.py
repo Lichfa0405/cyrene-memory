@@ -339,7 +339,15 @@ def test_cumulative_material_budget(db,total_chars,expected_row_limit):
         stub=Stub(script)
         app=make(db,stub,scopes={'qa':scope},retrieval={'max_rounds':3,'max_items':expected_row_limit,'max_chars':total_chars})
         result=await run(app)
-        assert result['status'] in ('insufficient','completed'),result
+        # The scripted adversary always asks for more. If material capacity
+        # becomes full, Fix01's final-only protocol rejects that deliberate
+        # violation rather than treating it as a legitimate unknown answer.
+        assert result['status'] in ('insufficient','failed'), result
+        if result['status'] == 'failed':
+            assert result['error_code'] == 'final_only_query'
+            assert result['stop_reason'] in ('round_limit','evidence_budget')
+            assert json.loads(stub.calls[-1][1]['content'])['allowed_actions'] == ['final']
+            assert result['sources'] == []
         assert len(stub.calls)<=4
         assert len(set(sent_content)) <= expected_row_limit
         # Count actual delivered filler markers, not output claims or an individual SQL LIMIT.
