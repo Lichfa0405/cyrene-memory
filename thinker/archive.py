@@ -1,0 +1,100 @@
+"""Private one-host run history. No connection to the business database."""
+
+import json
+import os
+import sqlite3
+import stat
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from uuid import uuid4
+
+
+class Archive:
+    def __init__(self, directory, owner):
+        self.owner = owner
+        self.path = directory / "thinker.db"
+        try:
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+        self.identity = self._check()
+        with self.connect() as db:
+            existing = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            if existing and existing != [("thinker_runs",)]:
+                raise ValueError("非思考档案库")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS thinker_runs(
+                    run_id TEXT PRIMARY KEY, owner TEXT NOT NULL,
+                    request_id TEXT NOT NULL, scope_id TEXT NOT NULL,
+                    question TEXT NOT NULL, model TEXT NOT NULL,
+                    created_at TEXT NOT NULL, status TEXT NOT NULL,
+                    details TEXT NOT NULL DEFAULT '{}',
+                    UNIQUE(owner,request_id))
+            """)
+            db.execute("""UPDATE thinker_runs SET status='interrupted'
+                          WHERE owner=? AND status IN ('running','accepted')""", (owner,))
+
+    def _check(self):
+        info = self.path.lstat()
+        if info.st_nlink != 1 or not stat.S_ISREG(info.st_mode):
+            raise ValueError("档案必须是独立普通文件")
+        for suffix in ("-journal", "-wal", "-shm"):
+            side = self.path.with_name(self.path.name + suffix)
+            if side.is_symlink() or (side.exists() and side.stat().st_nlink != 1):
+                raise ValueError("档案辅助文件无效")
+        return info.st_dev, info.st_ino
+
+    @contextmanager
+    def connect(self):
+        if self._check() != self.identity:
+            raise ValueError("档案文件发生变化")
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw",
+                                     uri=True, timeout=0.5)) as db, db:
+            yield db
+
+    def reserve(self, request_id, scope_id, question, model, busy):
+        with self.connect() as db:
+            row = db.execute("""SELECT run_id,status,scope_id,question FROM thinker_runs
+                              WHERE owner=? AND request_id=?""",
+                             (self.owner, request_id)).fetchone()
+            if row:
+                if row[2:] != (scope_id, question):
+                    raise ValueError("请求编号已被其他参数使用")
+                return {"run_id": row[0], "status": row[1]}, False
+            if busy:
+                raise ValueError("已有思考在执行，请稍后再试")
+            run_id = uuid4().hex
+            db.execute("""INSERT INTO thinker_runs
+                       (run_id,owner,request_id,scope_id,question,model,created_at,status)
+                       VALUES(?,?,?,?,?,?,?,'accepted')""",
+                       (run_id, self.owner, request_id, scope_id, question, model,
+                        datetime.now(timezone.utc).isoformat()))
+            return {"run_id": run_id, "status": "accepted"}, True
+
+    def transition(self, run_id, status, **details):
+        with self.connect() as db:
+            return db.execute("""UPDATE thinker_runs SET status=?,details=?
+                WHERE owner=? AND run_id=? AND status IN ('accepted','running')""",
+                (status, json.dumps(details, ensure_ascii=False), self.owner, run_id)
+            ).rowcount == 1
+
+    def read(self, run_id=None, page=1):
+        with self.connect() as db:
+            db.row_factory = sqlite3.Row
+            columns = "run_id,scope_id,question,model,created_at,status"
+            if run_id is None:
+                rows = db.execute(f"""SELECT {columns} FROM thinker_runs WHERE owner=?
+                    ORDER BY rowid DESC LIMIT 21 OFFSET ?""",
+                    (self.owner, (page - 1) * 20)).fetchall()
+                return {"runs": [dict(r) for r in rows[:20]],
+                        "page": page, "has_more": len(rows) > 20}
+            row = db.execute(f"SELECT {columns},details FROM thinker_runs WHERE owner=? AND run_id=?",
+                             (self.owner, run_id)).fetchone()
+            if not row:
+                raise KeyError("run_id")
+            result = dict(row)
+            return {"usage": None, "sources": [], "elapsed_ms": None,
+                    "reason": "", "conclusion": "", "unknown": "", "error": "",
+                    **json.loads(result.pop("details")), **result}
