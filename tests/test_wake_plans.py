@@ -404,3 +404,53 @@ def test_full_queue_rotates_checks_without_consuming_due_jobs(tmp_path):
     assert any(w["plan_id"] == pid and w["action"] == "unchanged"
                for w in s.planner.listing()["history"])
     assert sum(p["status"] == "active" for p in s.planner.listing()["plans"]) == 20
+
+
+@pytest.mark.parametrize("human_count,first_offset,expected", [
+    (100, -0.001, "计划已达上限"),  # reclaimed slot, then a clock rollback
+    (99, -0.001, "approved"),     # the live proposal already occupies slot 100
+    (99, 0, "建议过期或未启用"),
+    (99, 0.001, "建议过期或未启用"),
+])
+def test_approval_one_instant_for_expiry_capacity_and_receipt(
+        tmp_path, human_count, first_offset, expected):
+    class Model(Stub):
+        async def complete(self, messages, **kwargs):
+            self.events.append(messages)
+            return reply()
+
+    calls = []
+    s = make(tmp_path, model=Model(calls), proposals=True)
+    s.planner.create(ONCE)
+    tick(s, 60)
+    assert run_one(s)["status"] == "completed"
+    tick(s, 61)
+    offer = s.planner.listing()["plans"][0]
+    assert offer["status"] == "proposed"
+    due = offer["due_at"]
+    s.store.clock = lambda: due
+    for n in range(human_count):
+        s.planner.create(dict(ONCE, request_id=f"human-{n}", due_at=due + 600))
+
+    # Deliberately straddle expiry inside one transaction. No SQLite state
+    # is mocked. Count the committed plans rather than a cached UI view.
+    first = due + first_offset
+    samples = iter([first])
+    s.store.clock = lambda: next(samples, due + 0.001)
+    request = {"plan_id": offer["plan_id"], "action": "approve"}
+    if expected == "approved":
+        assert s.planner.control(request)["status"] == "active"
+    else:
+        with pytest.raises(ValueError, match=expected):
+            s.planner.control(request)
+    with s.planner.connection() as db:
+        count = db.execute("""SELECT count(*) FROM thinker_plans
+            WHERE owner=? AND status IN ('active','paused')""", (s.planner.owner,)).fetchone()[0]
+        receipts = db.execute("""SELECT at FROM thinker_wakes WHERE owner=? AND plan_id=?
+            AND action='approved'""", (s.planner.owner, offer["plan_id"])).fetchall()
+        state = s.planner._row(db, offer["plan_id"])["status"]
+    approved = expected == "approved"
+    assert count == human_count + int(approved) <= 100
+    assert [r["at"] for r in receipts] == ([first] if approved else [])
+    assert state == ("active" if approved else "proposed")
+    assert len(calls) == len(s.store.list()) == 1

@@ -58,10 +58,11 @@ class Planner:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
 
-    def _log(self, db, row, action, job_id=None):
+    def _log(self, db, row, action, job_id=None, *, at=None):
         db.execute("""INSERT INTO thinker_wakes(owner,plan_id,due_at,action,at,job_id,checked)
                       VALUES(?,?,?,?,?,?,?)""", (self.owner, row["plan_id"], row["due_at"],
-                    action, self.store.clock(), job_id, int(job_id is None or not self.proposals_enabled)))
+                    action, self.store.clock() if at is None else at, job_id,
+                    int(job_id is None or not self.proposals_enabled)))
 
     def _row(self, db, key):
         row = db.execute("SELECT * FROM thinker_plans WHERE owner=? AND plan_id=?",
@@ -150,12 +151,15 @@ class Planner:
                 status = _ACTION[action][1]
             else:
                 raise ValueError("计划状态已变化")
-            if action == "approve" and (not self.proposals_enabled or row["due_at"] <= self.store.clock()):
-                raise ValueError("建议过期或未启用")
-            # A backward clock step could make previously expired suggestions
-            # eligible again after their capacity was assigned to human plans.
-            if action == "approve" and self._occupied(db, self.store.clock()) > 100:
-                raise ValueError("计划已达上限")
+            # Snapshot after acquiring the write lock. A live offer already
+            # occupies its slot. Expiry, capacity and audit must agree even
+            # when the wall clock crosses due_at during the transaction.
+            now = self.store.clock()
+            if action == "approve":
+                if not self.proposals_enabled or row["due_at"] <= now:
+                    raise ValueError("建议过期或未启用")
+                if self._occupied(db, now) > 100:
+                    raise ValueError("计划已达上限")
             if status == "active":
                 self._prepare(row)
             if action == "resume" and row["last_job_id"] and row["interval_seconds"]:
@@ -164,14 +168,14 @@ class Planner:
                     # Only a never-claimed cancellation can be acknowledged here.
                     # Retain the original job link in thinker_wakes for audit.
                     due, step = row["due_at"], row["interval_seconds"]
-                    due += max(0, (int(self.store.clock()) - due) // step + 1) * step
+                    due += max(0, (int(now) - due) // step + 1) * step
                     db.execute("""UPDATE thinker_plans SET last_job_id=NULL,due_at=?
                                   WHERE owner=? AND plan_id=?""", (due, self.owner, row["plan_id"]))
                     row = self._row(db, row["plan_id"])
             db.execute("UPDATE thinker_plans SET status=?,revision=revision+1 WHERE plan_id=?",
                        (status, row["plan_id"]))
             self._log(db, row, {"approve": "approved", "reject": "rejected", "resume": "resumed",
-                                "pause": "paused", "cancel": "cancelled"}[action])
+                                "pause": "paused", "cancel": "cancelled"}[action], at=now)
             return self._public(self._row(db, row["plan_id"]))
 
     def _prepare(self, row):
