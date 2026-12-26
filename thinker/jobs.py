@@ -7,6 +7,7 @@ import contextvars
 import logging
 import math
 import re
+import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -15,6 +16,19 @@ from .privacy import sanitize_payload
 
 LOG = logging.getLogger(__name__)
 _ID = re.compile(r"[a-f0-9]{32}")
+
+
+class _Busy(ValueError):
+    """Transient lock conflict. Never replay a user's operation."""
+
+
+def _is_busy(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    return (isinstance(exc, sqlite3.OperationalError) and isinstance(code, int)
+            and (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+
+
+_MAX_BUSY_POLLS = 8
 
 
 def settings(raw):
@@ -90,7 +104,9 @@ class Scheduler:
             # must not halt the dispatcher. DB methods must propagate SQLite
             # and unexpected integrity errors rather than disguise them.
             raise
-        except Exception:
+        except Exception as exc:
+            if _is_busy(exc):
+                raise _Busy("后台作业数据库暂忙，请稍后查询状态") from None
             self._halt()
             raise ValueError("后台作业数据库不可用") from None
 
@@ -110,35 +126,55 @@ class Scheduler:
             raise ValueError("页码无效")
         return page
 
+    async def _poll(self):
+        await self._db(self.store.reconcile)
+        for job_id, (claim, signal, task) in list(self.active.items()):
+            if task.done():
+                # Keep unexpected runner errors from disappearing.
+                await asyncio.gather(task, return_exceptions=True)
+                del self.active[job_id]
+                continue
+            if not await self._db(self.store.heartbeat, job_id, claim["token"],
+                                  self.lease_seconds):
+                # Includes cancellation, expired or superseded lease.
+                signal.set()
+        while not self.closed and self.healthy and len(self.active) < self.concurrency:
+            claim = await self._db(self.store.claim, self.worker_id,
+                                   self.concurrency, self.lease_seconds)
+            if claim is None:
+                break
+            if self.closed or not self.healthy:
+                # A close can race the blocking database claim; do not
+                # create a model worker after shutdown was requested.
+                await self._db(self.store.finish, claim["job_id"], claim["token"],
+                               "interrupted")
+                break
+            signal = asyncio.Event()
+            task = asyncio.create_task(self._execute(claim, signal), context=contextvars.Context())
+            self.active[claim["job_id"]] = claim, signal, task
+
     async def _loop(self):
+        busy_polls = 0
         try:
             while not self.closed and self.healthy:
                 self.wake.clear()
-                await self._db(self.store.reconcile)
-                for job_id, (claim, signal, task) in list(self.active.items()):
-                    if task.done():
-                        # Keep unexpected runner errors from disappearing.
-                        await asyncio.gather(task, return_exceptions=True)
-                        del self.active[job_id]
-                        continue
-                    if not await self._db(self.store.heartbeat, job_id, claim["token"],
-                                          self.lease_seconds):
-                        # Includes cancellation, expired or superseded lease.
-                        signal.set()
-                while not self.closed and self.healthy and len(self.active) < self.concurrency:
-                    claim = await self._db(self.store.claim, self.worker_id,
-                                           self.concurrency, self.lease_seconds)
-                    if claim is None:
-                        break
-                    if self.closed or not self.healthy:
-                        # A close can race the blocking database claim; do not
-                        # create a model worker after shutdown was requested.
-                        await self._db(self.store.finish, claim["job_id"], claim["token"],
-                                       "interrupted")
-                        break
-                    signal = asyncio.Event()
-                    task = asyncio.create_task(self._execute(claim, signal), context=contextvars.Context())
-                    self.active[claim["job_id"]] = claim, signal, task
+                try:
+                    # Restart at reconciliation, never resume a stale claim.
+                    await self._poll()
+                except _Busy:
+                    busy_polls += 1
+                    self.error = "database_busy"
+                    if busy_polls >= _MAX_BUSY_POLLS:
+                        self._halt()
+                        return
+                    if busy_polls == 1:
+                        LOG.warning("后台作业数据库暂忙，暂停领取并等待恢复")
+                    await asyncio.sleep(min(0.05 * 2 ** (busy_polls - 1), 0.5))
+                    continue
+                if busy_polls and self.healthy:
+                    LOG.info("后台作业数据库恢复，已重新核对租约")
+                    busy_polls = 0
+                    self.error = ""
                 try:
                     await asyncio.wait_for(self.wake.wait(), timeout=self.poll_seconds)
                 except TimeoutError:
@@ -181,14 +217,22 @@ class Scheduler:
             task.cancel()
             task.add_done_callback(self._harvest)
             raise
-        except Exception:
-            self._halt()
+        except Exception as exc:
+            # JobStoreUnavailable wraps the SQLite error at the dispatch
+            # marker or archive fence. Never retry a runner or a model call.
+            from . import JobStoreUnavailable
+            if not (_is_busy(exc) or (isinstance(exc, JobStoreUnavailable)
+                                      and _is_busy(exc.__context__))):
+                self._halt()
             # No automatic retry; in particular a lost transport response
             # is not evidence that the provider never received a request.
             LOG.warning("后台思考未返回完整结果，等待审查")
         finally:
             try:
                 await self._db(self.store.finish, job_id, token, fallback)
+            except _Busy:
+                # Durable archive or lease expiry determines the outcome.
+                LOG.warning("后台作业结算遇锁，等待档案与租约核对")
             except Exception:
                 self._halt()
             self.wake.set()
@@ -202,6 +246,8 @@ class Scheduler:
                 counts = {}
                 try:
                     counts = await self._db(self.store.stats)
+                except _Busy:
+                    raise
                 except Exception:
                     self._halt()
                 return {"enabled": True,
