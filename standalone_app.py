@@ -248,7 +248,7 @@ class LocalChat:
         opts = settings.get("thinker")
         if isinstance(opts, dict) and opts.get("enabled") is True:
             from .thinker import build
-            self.thinker = build(data_dir, self.actor, opts, models)
+            self.thinker = build(data_dir, self.actor, opts, models, factory=ChatModel)
 
     def _event(self, session, text=""):
         if not isinstance(session, str) or not _SESSION.fullmatch(session):
