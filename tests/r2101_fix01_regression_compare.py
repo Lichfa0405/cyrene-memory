@@ -33,10 +33,12 @@ def main():
     parser.add_argument("main_baseline", type=Path)
     parser.add_argument("immediate_baseline", type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--expect-immediate", default=BEFORE,
+                        help="Exact expected immediate baseline SHA (defaults to original Fix01 baseline).")
     args = parser.parse_args()
     roots = {"main": args.main_baseline.resolve(),
              "before": args.immediate_baseline.resolve(), "candidate": CANDIDATE}
-    for label, sha in (("main", MAIN), ("before", BEFORE)):
+    for label, sha in (("main", MAIN), ("before", args.expect_immediate)):
         if git(roots[label], "rev-parse", "HEAD") != sha:
             raise SystemExit("unexpected baseline: " + label)
     for label, root in roots.items():

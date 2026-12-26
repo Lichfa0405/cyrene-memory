@@ -65,6 +65,15 @@ class Archive:
                 side_info = side.lstat()
             except FileNotFoundError:
                 continue
+            if stat.S_ISREG(side_info.st_mode) and side_info.st_nlink == 0:
+                # SQLite can unlink a rollback journal during lstat: the
+                # lookup found its inode, but the link count is already zero.
+                # Recheck the sidecar path once, never trust that stale inode.
+                # A replacement must still pass the original strict checks.
+                try:
+                    side_info = side.lstat()
+                except FileNotFoundError:
+                    continue
             if not stat.S_ISREG(side_info.st_mode) or side_info.st_nlink != 1:
                 raise ValueError("档案辅助文件无效")
         return info.st_dev, info.st_ino

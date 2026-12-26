@@ -1,0 +1,30 @@
+{
+  "revision": "775e54417138db73b74f13116fe5949543aab445",
+  "sqlite_version": "3.55.0",
+  "method": "actual SQLite COMMIT + fstat of held unlinked journal inode; controlled lstat boundary",
+  "evidence": {
+    "journal_path_before_commit": {
+      "regular": true,
+      "nlink": 1,
+      "device": 39,
+      "inode": 2019
+    },
+    "held_before_commit": {
+      "regular": true,
+      "nlink": 1,
+      "device": 39,
+      "inode": 2019
+    },
+    "held_after_commit": {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 2019
+    },
+    "journal_exists_after_commit": false,
+    "outcome": "accept",
+    "committed_row_preserved": true,
+    "main_archive_identity_preserved": true
+  },
+  "paid_api_calls": 0
+}

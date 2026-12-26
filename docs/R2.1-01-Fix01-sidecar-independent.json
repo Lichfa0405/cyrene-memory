@@ -1,0 +1,28 @@
+{
+  "fixture_sha256": "f477afeb8795ce6b89db5cec197d01d310dbd057aaa28670df4acb12e75b6d31",
+  "baseline_test_only_commit": "b14ccc1a3b638bb7e619db4cf0816fa24db034da",
+  "baseline": {
+    "product_revision": "33b15dd0502f112bea99a60c22a7aa5cd3277a88",
+    "passed": 17,
+    "failed": 2,
+    "failure_nodes": [
+      "test_real_journal_unlink_observation[absent-True]",
+      "test_real_journal_unlink_observation[safe-True]"
+    ],
+    "failure": "ValueError: 档案辅助文件无效"
+  },
+  "candidate": {
+    "revision": "c716639c98e0096232903ab690d22146e4dfe50a",
+    "tree": "8bbfa94235ffb8d5deef154b9ecad983ebd974b0",
+    "passed": 19,
+    "failed": 0
+  },
+  "initial_fixture_interrupted": "Synthetic hostile path was left in place for follow-up SQLite read. Interrupted partial run, corrected only cleanup order before SQLite read; original security assertions unchanged.",
+  "log_sha256": {
+    "sidecar-review-baseline-corrected.log": "90ade34d21430af0b342b16d398efdf27a65b58acc589c459cd7291097ab9797",
+    "sidecar-review-candidate.log": "02e00edbe6415cf1d548ef7fb53b67e37c4abd29397b00075c6feb0d48b5f2c5",
+    "sidecar-review-baseline.log": "add8e39db5bb7efe4d3a3528c80c7aaaf28f71511f0093e3d884d14aeac43273"
+  },
+  "clean_checkout": true,
+  "paid_api_calls": 0
+}

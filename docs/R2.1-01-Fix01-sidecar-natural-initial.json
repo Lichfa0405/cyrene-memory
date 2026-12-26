@@ -1,0 +1,34 @@
+{
+  "sqlite_version": "3.55.0",
+  "observed_samples": {
+    "regular_one": 17682,
+    "regular_zero": 26,
+    "other": 0,
+    "missing": 21916
+  },
+  "actual_zero_formal_observations": [
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 879
+    },
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 880
+    },
+    {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 1447
+    }
+  ],
+  "errors": {
+    "ValueError: 档案辅助文件无效": 26
+  },
+  "writes": 2000,
+  "wall_seconds": 2.12
+}
