@@ -1,4 +1,4 @@
-"""Manual jobs. Only the authenticated standalone dashboard calls this module."""
+"""Manual and scheduled thinking. Plans are managed on the authenticated local dashboard."""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +11,7 @@ import time
 from copy import copy, deepcopy
 
 from .archive import Archive
+from .response import FOLLOWUP_INSTRUCTIONS
 from . import evidence, inference, memory_access, retrieval
 from .privacy import sanitize_text, sanitize_payload
 
@@ -77,6 +78,7 @@ class Thinker:
         self.scheduler = None
         self.before_dispatch = before_dispatch
         self.dispatch_blocked = None
+        self.allow_followup = False
         self.source = directory / "cyrene_memory.db"
         self.guard = asyncio.Lock()
         self.active = None
@@ -203,6 +205,11 @@ class Thinker:
                 return True
             return False
 
+        # Only the server-authored job source carries this capability.
+        # A client-supplied request ID or system prompt never enables it.
+        planner = getattr(self.scheduler, "planner", None)
+        worker.allow_followup = (claim.get("source") == "schedule"
+                                 and getattr(planner, "proposals_enabled", False) is True)
         worker.dispatch_blocked = dispatch_blocked
         worker.job_id = run_id
         worker.job_started = time.monotonic()
@@ -216,7 +223,7 @@ class Thinker:
             raise KeyError(name)
         if self.scheduler is not None:
             self.scheduler.start()
-            if name == "jobs" or name.startswith("job_"):
+            if name in ("jobs", "schedules", "schedule_create", "schedule_control") or name.startswith("job_"):
                 return await self.scheduler.request(method, name, params, data)
             if method == "POST" and name in ("submit", "probe"):
                 return await self.scheduler.legacy_submit(data, probe=(name == "probe"))
@@ -235,7 +242,7 @@ class Thinker:
                     return await self.scheduler.legacy_cancel(data["run_id"])
                 except KeyError:
                     pass
-        elif name == "job_status" and method == "GET":
+        elif name in ("job_status", "schedules") and method == "GET":
             return {"enabled": False}
         if method == "GET":
             if name == "status":
@@ -365,6 +372,8 @@ class Thinker:
         attempts = self.active_attempts
         probe = scope is None
         modern = not probe and not _legacy(scope)
+        if modern and self.allow_followup:
+            prompt = prompt + "\n" + FOLLOWUP_INSTRUCTIONS
         started = self.job_started or time.monotonic()
         deadline = started + self.timeout
         reader = retrieval.Retrieval(self.source, self.owner, scope, self.budget) if modern else None
@@ -534,7 +543,7 @@ class Thinker:
                     decision = {}
                     action, parsed = retrieval.parse(
                         message, reader.rows, allow_query=reader.can_query,
-                        decision_out=decision,
+                        decision_out=decision, allow_followup=self.allow_followup,
                     )
                     if decision:
                         decisions.append({"call": logical_calls, **decision})

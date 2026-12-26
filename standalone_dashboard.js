@@ -61,7 +61,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     p {line-height:1.8}
     .meta {font-size:12px;color:#b7adc9;overflow-wrap:anywhere}
     blockquote {border-left:2px solid #88709e;padding:5px 12px;margin:5px 0 12px;color:#d6cce3}
-    button,select,textarea,input[type="datetime-local"] {font:inherit;color:inherit;border:1px solid #574766;background:var(--bg);border-radius:7px;padding:7px 12px;max-width:100%}
+    button,select,textarea,input[type="datetime-local"],input[type="number"],input[type="text"] {font:inherit;color:inherit;border:1px solid #574766;background:var(--bg);border-radius:7px;padding:7px 12px;max-width:100%}
+    .schedule summary {cursor:pointer;color:var(--accent);margin-top:10px}
+    .schedule form {padding:0;border:none}
+    .schedule p {margin-top:4px}
+    .schedule .fields input {color-scheme:dark}
+    .schedule .trace-row {margin-top:10px}
     button,select {cursor:pointer}
     button:hover:enabled,select:hover,.entry.selected {border-color:var(--accent)}
     :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
@@ -243,6 +248,51 @@ window.addEventListener('DOMContentLoaded', async () => {
   element(priority, 'option', '人工加急').value = '1';
   const note = element(form, 'p', '', 'note');
   note.setAttribute('role', 'status');
+  const schedules = element(left, 'article', null, 'schedule');
+  schedules.hidden = true;
+  schedules.setAttribute('aria-label', '唤醒计划');
+  const planHeader = element(schedules, 'div', null, 'line');
+  element(planHeader, 'h2', '唤醒计划');
+  const refreshPlans = element(planHeader, 'button', '刷新计划');
+  const planStatus = element(schedules, 'p', '', 'meta');
+  const planNote = element(schedules, 'p', '', 'note');
+  planNote.setAttribute('role', 'status');
+  const planContent = element(schedules, 'section');
+  planContent.hidden = true;
+  const editor = element(planContent, 'details');
+  element(editor, 'summary', '用上方问题创建计划');
+  const planForm = element(editor, 'form');
+  element(planForm, 'p', '沿用上方的问题、提示词和检索范围，按普通优先级排队。关闭页面后计划仍会生效，调用模型可能产生费用。', 'meta');
+  const planFields = element(planForm, 'div', null, 'fields');
+  function planField(title, type) {
+    const wrap = element(planFields, 'label');
+    element(wrap, 'span', title);
+    const node = element(wrap, type ? 'input' : 'select');
+    if (type) node.type = type;
+    node.required = true;
+    return node;
+  }
+  const kinds = new Map([['once','单次'], ['interval','固定间隔'], ['nightly','夜间反思']]);
+  const kind = planField('唤醒方式');
+  for (const [key, title] of kinds) element(kind, 'option', title).value = key;
+  const due = planField('首次唤醒（本地时间）', 'datetime-local');
+  const minutes = planField('间隔（分钟）', 'number');
+  minutes.min = '1';
+  minutes.max = '43200';
+  minutes.value = '60';
+  const repeats = planField('最多检查次数（含跳过）', 'number');
+  repeats.min = '1';
+  repeats.max = '100';
+  repeats.value = '7';
+  const reason = planField('唤醒原因', 'text');
+  reason.maxLength = 240;
+  reason.parentElement.style.gridColumn = '1 / -1';
+  const planPreview = element(planForm, 'p', '', 'meta');
+  const planCreate = element(element(planForm, 'div', null, 'line job-actions'), 'button', '创建计划', 'primary');
+  const planList = element(planContent, 'div');
+  const planLog = element(planContent, 'details');
+  element(planLog, 'summary', '最近唤醒记录');
+  const planHistory = element(planLog, 'div');
   const jobPanel = element(left, 'article');
   jobPanel.hidden = true;
   jobPanel.setAttribute('aria-label', '后台作业');
@@ -284,6 +334,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   let displayedRun = '';
   let jobPage = 1, selectedJob = '', jobBusy = false, jobHealthy = false;
   let jobsPending = false;
+  let planBusy = false, planRevision = 0, planRetry = null;
   const jobsEnabled = () => config.jobs_enabled === true;
   const jobLabels = new Map(Object.entries({
     queued:'排队中', running:'执行中', cancelling:'正在取消', review:'结果待确认',
@@ -299,6 +350,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   function jobMode() {
     jobPanel.hidden = priorityControl.hidden = !jobsEnabled();
+    schedules.hidden = !jobsEnabled();
     formTitle.textContent = jobsEnabled() ? '德谬歌 · 提交思考作业' : '德谬歌 · 手动思考';
     stop.hidden = jobsEnabled() || (!Object.hasOwn(config, 'active_run_id') && !config.scope_options);
   }
@@ -315,6 +367,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     probe.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy);
     stop.disabled = sending || stopping || !stoppable() || stoppedRun === stoppable();
     submit.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy) || !authScopes().includes(scope.value) || !question.value.trim() || filters() === null;
+    planCreate.disabled = planBusy || planContent.hidden || !jobsEnabled() || submit.disabled;
     scope.disabled = priority.disabled = sending;
     stop.textContent = stopping ? '正在请求停止…' : '停止思考';
     submit.textContent = sending ? '提交中…' : jobsEnabled() ? '加入后台作业' : config.busy ? '正在处理' : '开始思考';
@@ -439,6 +492,166 @@ window.addEventListener('DOMContentLoaded', async () => {
     showEvidence('已核验引用', cited, 'cite');
     showEvidence('其他已读取材料（未引用）', evidence, 'read');
   }
+  const planStates = new Map(Object.entries({
+    active:'已启用', paused:'已暂停', completed:'已结束', cancelled:'已取消',
+    proposed:'待批准', rejected:'已拒绝', blocked:'已阻止'
+  }));
+  const planEvents = new Map(Object.entries({
+    created:'创建计划', queued:'已加入后台作业', unchanged:'材料无变化，跳过',
+    empty:'无可用材料，跳过', blocked:'请核对授权、配置或上次作业状态', proposed:'提出计划',
+    paused:'暂停计划', resumed:'恢复计划', cancelled:'取消计划', approved:'批准计划',
+    rejected:'拒绝计划', skipped_active:'前次作业尚未结束，跳过', evidence_error:'未能核对材料'
+  }));
+  function wakeTime(seconds) {
+    const d = new Date(seconds * 1000);
+    if (!Number.isFinite(seconds) || !Number.isFinite(d.getTime())) return '未指定';
+    return epochLabel(seconds) + ' 本地 · ' + d.toISOString().slice(0,19).replace('T',' ') + ' UTC';
+  }
+  function previewPlan() {
+    minutes.parentElement.hidden = minutes.disabled = kind.value !== 'interval';
+    repeats.parentElement.hidden = repeats.disabled = kind.value === 'once';
+    const hint = kind.value === 'nightly' ? '每 24 小时检查一次，无新增材料时跳过。' : '';
+    planPreview.textContent = hint + (due.value ? wakeTime(Date.parse(due.value) / 1000) : '');
+  }
+  kind.onchange = due.oninput = previewPlan;
+  previewPlan();
+
+  function jobLink(parent, id, label = '查看作业') {
+    if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return;
+    const link = element(parent, 'button', label);
+    link.onclick = async () => {
+      selectedJob = id;
+      await load();
+      if (selectedJob === id) {
+        jobDetail.tabIndex = -1;
+        jobDetail.focus();
+      }
+    };
+  }
+  function showPlans(data) {
+    planStatus.textContent = '暂停或取消仅影响未来的唤醒。已入队的作业请单独取消。' +
+      (data.proposals_enabled ? '德谬歌提出的计划需批准才会执行。' : '');
+    if (data.error) planStatus.textContent = '扫描已停止，请检查服务和档案。';
+    const titles = new Map();
+    planList.replaceChildren();
+    planHistory.replaceChildren();
+    if (!data.plans.length) element(planList, 'p', '暂无计划', 'meta');
+    for (const plan of data.plans) {
+      const item = element(planList, 'section', null, 'trace-row');
+      titles.set(plan.plan_id, plan.question);
+      element(item, 'p', plan.question);
+      const cadence = plan.kind === 'interval' ? '每 ' + plan.interval_seconds / 60 + ' 分钟' : kinds.get(plan.kind);
+      element(item, 'p', [planStates.get(plan.status) || '未知状态', cadence, plan.scope_id,
+        '剩余 ' + plan.remaining + ' 次'].join(' · '), 'meta');
+      if (['active','paused','proposed'].includes(plan.status)) {
+        element(item, 'p', '计划时间 ' + wakeTime(plan.due_at), 'meta');
+      }
+      element(item, 'p', '原因 · ' + plan.reason, 'meta');
+      if (plan.filters?.project) element(item, 'p', '限定项目 · ' + plan.filters.project, 'meta');
+      const row = element(item, 'div', null, 'line job-actions');
+      jobLink(row, plan.parent_job_id, '查看建议依据');
+      function control(action, title, confirmText) {
+        const button = element(row, 'button', title);
+        button.disabled = planBusy;
+        button.onclick = () => {
+          if (confirmText && !confirm(confirmText)) return;
+          mutatePlan('control', {plan_id:plan.plan_id, action});
+        };
+      }
+      if (plan.status === 'proposed') {
+        if (data.proposals_enabled && plan.due_at > Date.now() / 1000) {
+          control('approve', '批准', '批准此单次唤醒建议？执行时可能产生模型费用。');
+        } else {
+          element(item, 'p', '建议已过期或审批未启用。', 'meta');
+        }
+        control('reject', '拒绝');
+      }
+      if (plan.status === 'active') control('pause', '暂停');
+      if (plan.status === 'paused') control('resume', '恢复', '恢复计划？已过期的计划会尽快检查一次。');
+      if (['active','paused'].includes(plan.status)) control('cancel', '取消计划', '停止后续唤醒？已入队作业仍会继续。');
+      jobLink(row, plan.last_job_id);
+    }
+    if (!data.history.length) element(planHistory, 'p', '暂无记录', 'meta');
+    for (const entry of data.history) {
+      const item = element(planHistory, 'div', null, 'trace-row');
+      element(item, 'p', titles.get(entry.plan_id) || entry.plan_id);
+      const row = element(item, 'div', null, 'line');
+      element(row, 'p', [planEvents.get(entry.action) || entry.action, jobLabels.get(entry.status),
+        jobDate(entry.at ?? entry.due_at)].filter(Boolean).join(' · '), 'meta');
+      jobLink(row, entry.job_id);
+    }
+  }
+
+  async function loadPlans() {
+    const rev = ++planRevision;
+    if (!jobsEnabled() || planBusy) return;
+    refreshPlans.disabled = true;
+    try {
+      const data = await apiGet('page/thinker_schedules');
+      if (rev !== planRevision) return;
+      planContent.hidden = data.enabled !== true;
+      if (planContent.hidden) planStatus.textContent = '定时唤醒未启用。仍可手动提交作业。';
+      else showPlans(data);
+    } catch {
+      if (rev !== planRevision) return;
+      planContent.hidden = true;
+      planStatus.textContent = '计划状态未确认，请刷新计划。';
+    } finally {
+      if (rev === planRevision) {
+        refreshPlans.disabled = false;
+        buttonState();
+      }
+    }
+  }
+  refreshPlans.onclick = loadPlans;
+
+  async function mutatePlan(operation, body) {
+    if (planBusy || !jobsEnabled() || planContent.hidden) return;
+    ++planRevision;
+    planBusy = refreshPlans.disabled = true;
+    for (const b of planList.querySelectorAll('button')) b.disabled = true;
+    buttonState();
+    planNote.textContent = '正在提交…';
+    try {
+      await apiPost('page/thinker_schedule_' + operation, body);
+      if (operation === 'create') {
+        planRetry = null;
+        planForm.reset();
+        previewPlan();
+        editor.open = false;
+      }
+      planNote.textContent = operation === 'create' ? '计划已创建。' : '已更新计划。';
+    } catch {
+      planNote.textContent = '操作未确认。请刷新后核对计划，不会自动重试。';
+    } finally {
+      planBusy = false;
+      await loadPlans();
+      load();
+    }
+  }
+  planForm.onsubmit = event => {
+    event.preventDefault();
+    if (planCreate.disabled || !form.reportValidity()) return;
+    const payload = questionPayload();
+    if (!payload) return;
+    const at = Date.parse(due.value) / 1000;
+    if (!Number.isInteger(at) || at <= Date.now() / 1000 || !reason.value.trim()) {
+      planNote.textContent = '请填写未来的唤醒时间和唤醒原因。';
+      return;
+    }
+    Object.assign(payload, {
+      kind:kind.value, due_at:at, reason:reason.value.trim(),
+      interval_seconds:kind.value === 'interval' ? Number(minutes.value) * 60 : kind.value === 'nightly' ? 86400 : 0,
+      max_runs:kind.value === 'once' ? 1 : Number(repeats.value)
+    });
+    if (!confirm('确认创建计划？' + wakeTime(at) + ' 起，最多检查 ' + payload.max_runs + ' 次，可能产生模型费用。')) return;
+    const {request_id, ...previous} = planRetry || {};
+    if (!request_id || JSON.stringify(previous) !== JSON.stringify(payload)) {
+      planRetry = {...payload, request_id:crypto.randomUUID().replaceAll('-', '')};
+    }
+    mutatePlan('create', planRetry);
+  };
+
   async function mutateJob(relative, payload, confirmation) {
     if (!jobsEnabled() || jobBusy) return;
     if (confirmation && !confirm(confirmation)) return;
@@ -465,7 +678,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     element(jobDetail, 'p', job.question || '连接测试');
     element(jobDetail, 'p', jobLabel(job) + ' · ' + (job.priority === 1 ? '人工加急' : '普通') + ' · 尝试 ' + (job.attempt_no ?? '未知'), 'meta');
     element(jobDetail, 'p', '作业编号：' + job.job_id, 'meta');
-    element(jobDetail, 'p', '来源：' + (job.source === 'panel' ? '本机面板' : '未指定') + ' · 类型：' + (job.job_type === 'probe' ? '连接测试' : '思考') + ' · 超时上限 ' + (Number.isFinite(job.timeout) ? job.timeout + ' 秒' : '未知'), 'meta');
+    element(jobDetail, 'p', '来源：' + (job.source === 'panel' ? '本机面板' : job.source === 'schedule' ? '唤醒计划' : '未指定') + ' · 类型：' + (job.job_type === 'probe' ? '连接测试' : '思考') + ' · 超时上限 ' + (Number.isFinite(job.timeout) ? job.timeout + ' 秒' : '未知'), 'meta');
     element(jobDetail, 'p', '创建 ' + jobDate(job.created_at) + ' · 开始 ' + jobDate(job.started_at) + ' · 完成 ' + jobDate(job.completed_at), 'meta');
     const archive = job.result || {};
     const elapsed = archive.elapsed_ms ?? job.elapsed_ms;
@@ -644,6 +857,13 @@ window.addEventListener('DOMContentLoaded', async () => {
       load();
     }
   };
+  function questionPayload() {
+    const selectedFilters = filters();
+    if (selectedFilters === null) return null;
+    const payload = {system_prompt:prompt.value, question:question.value.trim(), scope_id:scope.value};
+    if (chosenScope) payload.filters = selectedFilters;
+    return payload;
+  }
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -651,10 +871,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     buttonState();
     note.textContent = '';
     try {
-      const selectedFilters = filters();
-      if (selectedFilters === null) return;
-      const payload = {system_prompt:prompt.value, question:question.value.trim(), scope_id:scope.value};
-      if (chosenScope) payload.filters = selectedFilters;
+      const payload = questionPayload();
+      if (!payload) return;
       if (jobsEnabled()) payload.priority = Number(priority.value);
       // A lost response may only reuse a request ID for an identical question and filters.
       const {request_id: previousId, ...previousPayload} = retry || {};
@@ -693,6 +911,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     tab.classList.add('active');
     panel.classList.add('active');
     load();
+    loadPlans();
   };
   buttonState();
 });
