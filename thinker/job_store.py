@@ -60,6 +60,7 @@ class JobStore:
     def __init__(self, archive, queue_limit=32, *, clock=time.time):
         if type(queue_limit) is not int or not 1 <= queue_limit <= 1000:
             raise ValueError("invalid queue limit")
+        self.plans_enabled = False
         self.archive, self.owner, self.queue_limit, self.clock = archive, archive.owner, queue_limit, clock
         with archive.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -114,8 +115,10 @@ class JobStore:
         return sanitize_payload(data)
 
     def _queued_count(self, db):
-        return db.execute("SELECT count(*) FROM thinker_jobs WHERE owner=? AND status='queued'",
-                          (self.owner,)).fetchone()[0]
+        # Disabled plans are parked, never consume manual queue capacity.
+        return db.execute("""SELECT count(*) FROM thinker_jobs WHERE owner=? AND status='queued'
+                             AND (source='panel' OR (source='schedule' AND ?))""",
+                          (self.owner, self.plans_enabled)).fetchone()[0]
 
     def submit(self, request_id, payload, fingerprint, timeout, priority=0,
                source="panel", job_type="think"):
@@ -145,23 +148,27 @@ class JobStore:
         with self.archive.connect() as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
-            prior = db.execute("SELECT * FROM thinker_jobs WHERE owner=? AND request_id=?",
-                               (self.owner,request_id)).fetchone()
-            if prior:
-                if (prior["fingerprint"], prior["payload"], prior["timeout"], prior["source"], prior["job_type"]) != (
-                        fingerprint,encoded,timeout,source,job_type):
-                    raise ValueError("request_id already bound to another input")
-                return self._public(db,prior)
-            if db.execute("SELECT 1 FROM thinker_runs WHERE owner=? AND request_id=?",
-                          (self.owner,request_id)).fetchone():
-                raise ValueError("request_id belongs to an earlier manual run")
-            if self._queued_count(db) >= self.queue_limit:
-                raise ValueError("queue full")
-            key = uuid4().hex
-            db.execute("""INSERT INTO thinker_jobs(job_id,owner,request_id,fingerprint,payload,
-                         source,job_type,priority,status,created_at,timeout) VALUES(?,?,?,?,?,?,?,?,'queued',?,?)""",
-                       (key,self.owner,request_id,fingerprint,encoded,source,job_type,priority,self.clock(),timeout))
-            return self._public(db,self._row(db,key))
+            return self._insert(db, request_id, fingerprint, encoded, timeout, source, job_type, priority)
+
+    def _insert(self, db, request_id, fingerprint, encoded, timeout, source, job_type, priority):
+        """Caller owns an IMMEDIATE transaction and supplies a validated frozen job."""
+        prior = db.execute("SELECT * FROM thinker_jobs WHERE owner=? AND request_id=?",
+                           (self.owner,request_id)).fetchone()
+        if prior:
+            if (prior["fingerprint"], prior["payload"], prior["timeout"], prior["source"], prior["job_type"]) != (
+                    fingerprint,encoded,timeout,source,job_type):
+                raise ValueError("request_id already bound to another input")
+            return self._public(db,prior)
+        if db.execute("SELECT 1 FROM thinker_runs WHERE owner=? AND request_id=?",
+                      (self.owner,request_id)).fetchone():
+            raise ValueError("request_id belongs to an earlier manual run")
+        if self._queued_count(db) >= self.queue_limit:
+            raise ValueError("queue full")
+        key = uuid4().hex
+        db.execute("""INSERT INTO thinker_jobs(job_id,owner,request_id,fingerprint,payload,
+                     source,job_type,priority,status,created_at,timeout) VALUES(?,?,?,?,?,?,?,?,'queued',?,?)""",
+                   (key,self.owner,request_id,fingerprint,encoded,source,job_type,priority,self.clock(),timeout))
+        return self._public(db,self._row(db,key))
 
     def _attempt(self, db, job_id, token):
         return db.execute("""SELECT a.*,j.status AS job_status,j.cancel_requested
@@ -250,7 +257,8 @@ class JobStore:
             if len(active)>=min([concurrency]+[r[0] for r in active]):
                 return None
             row=db.execute("""SELECT * FROM thinker_jobs WHERE owner=? AND status='queued'
-                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,)).fetchone()
+                              AND (source='panel' OR (source='schedule' AND ?))
+                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,self.plans_enabled)).fetchone()
             if row is None:
                 return None
             key,num,run,token=row["job_id"],row["attempt_no"]+1,uuid4().hex,uuid4().hex
@@ -368,6 +376,8 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             self._reconcile(db,self.clock())
             row=self._row(db,job_id)
+            if row["source"] == "schedule" and not self.plans_enabled:
+                raise ValueError("计划未启用")
             if row["status"] not in ("review","interrupted") or row["attempt_no"]!=expected_attempt:
                 raise ValueError("job cannot be retried")
             if self._queued_count(db)>=self.queue_limit:

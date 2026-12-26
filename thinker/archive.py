@@ -34,6 +34,9 @@ class Archive:
             existing = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
             names = {row[0] for row in existing}
             allowed = {"thinker_runs", "thinker_jobs", "thinker_job_attempts"}
+            plans = {"thinker_plans", "thinker_wakes"}
+            if names & plans:
+                allowed |= plans
             if names - allowed or (names & (allowed - {"thinker_runs"}) and names != allowed):
                 raise ValueError("非思考档案库")
             db.execute("""
