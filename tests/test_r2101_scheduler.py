@@ -270,3 +270,100 @@ def test_legacy_cancel_stale_attempt_cannot_cancel_new_attempt(tmp_path, monkeyp
         finally:
             await scheduler.close()
     asyncio.run(test())
+
+
+def test_busy_releases_without_restarting_or_replaying(tmp_path):
+    import sqlite3
+
+    async def test():
+        thinker = SyntheticThinker(tmp_path)
+        scheduler = new(thinker)
+        lock = sqlite3.connect(thinker.archive.path)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            scheduler.start()
+            original = scheduler.task
+
+            async def stalled():
+                return scheduler.error == "database_busy"
+
+            await until(stalled)
+            assert scheduler.healthy and not original.done()
+            with pytest.raises(ValueError, match="暂忙"):
+                await submit(scheduler, "contended")
+            lock.rollback()
+
+            async def recovered():
+                return scheduler.healthy and not scheduler.error
+
+            await until(recovered)
+            assert scheduler.task is original
+            job = await submit(scheduler, "normal")
+            await until(lambda: state(scheduler, job["job_id"], "completed"))
+            assert thinker.starts == ["normal"]
+        finally:
+            lock.close()
+            await scheduler.close()
+    asyncio.run(test())
+
+
+def test_persistent_busy_eventually_halts(tmp_path, monkeypatch):
+    import sqlite3
+    from thinker import jobs
+
+    async def test():
+        thinker = SyntheticThinker(tmp_path)
+        scheduler = new(thinker)
+        monkeypatch.setattr(jobs, "_MAX_BUSY_POLLS", 2, raising=False)
+        polls = []
+        reconcile = scheduler.store.reconcile
+
+        def counted():
+            polls.append(True)
+            return reconcile()
+
+        monkeypatch.setattr(scheduler.store, "reconcile", counted)
+        lock = sqlite3.connect(thinker.archive.path)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            scheduler.start()
+            await asyncio.wait_for(scheduler.task, 4)
+            assert len(polls) == 2
+            assert not scheduler.healthy and scheduler.error == "database_unavailable"
+            assert not thinker.starts
+        finally:
+            lock.close()
+            await scheduler.close()
+    asyncio.run(test())
+
+
+def test_inflight_busy_goes_to_review_without_replay(tmp_path, monkeypatch):
+    import sqlite3
+    from thinker import JobStoreUnavailable
+
+    async def test():
+        thinker = SyntheticThinker(tmp_path)
+        scheduler = new(thinker)
+        lock = sqlite3.connect(thinker.archive.path)
+
+        async def interrupted(claim, store, cancelled):
+            assert store.may_dispatch(claim["job_id"], claim["token"])
+            thinker.starts.append(claim["request_id"])
+            lock.execute("BEGIN IMMEDIATE")
+            try:
+                await asyncio.to_thread(store.reconcile)
+            except sqlite3.OperationalError as exc:
+                assert exc.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                raise JobStoreUnavailable("archive unavailable") from None
+            finally:
+                lock.rollback()
+
+        monkeypatch.setattr(thinker, "execute_job", interrupted)
+        try:
+            job = await submit(scheduler, "sent")
+            await until(lambda: state(scheduler, job["job_id"], "review"))
+            assert scheduler.healthy and thinker.starts == ["sent"]
+        finally:
+            await scheduler.close()
+            lock.close()
+    asyncio.run(test())
