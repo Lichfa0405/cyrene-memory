@@ -1,0 +1,349 @@
+{"case": "actor", "withdrawal_seconds": 0.15, "measured_B_seconds": 0.15243358500001136, "fixture_poll_seconds": 0.03, "ids": {"old": "e1acaa933c2b4c719b8c5a0c2b34e3ce", "legal": null, "fresh": "cd22baec354e4f6ea1abb94702d30b7b"}, "A": {"e1acaa933c2b4c719b8c5a0c2b34e3ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}}, "B_after_activation": {"e1acaa933c2b4c719b8c5a0c2b34e3ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}}, "B_at_close": {"e1acaa933c2b4c719b8c5a0c2b34e3ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}}, "C_before_new": {"e1acaa933c2b4c719b8c5a0c2b34e3ce": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 1}}, "C_final": {"e1acaa933c2b4c719b8c5a0c2b34e3ce": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 1}, "cd22baec354e4f6ea1abb94702d30b7b": {"state": "confirmed", "reason": "", "attempts": 1, "byte_count": 0, "event_id": 2}}, "server_before_new": {"events": 1, "receipts": [["e1acaa933c2b4c719b8c5a0c2b34e3ce", 1]]}, "server_final": {"events": 2, "receipts": [["cd22baec354e4f6ea1abb94702d30b7b", 2], ["e1acaa933c2b4c719b8c5a0c2b34e3ce", 1]]}, "A_HTTP_calls": [{"receipt_id": "e1acaa933c2b4c719b8c5a0c2b34e3ce", "tool": "sample", "error": "MemoryBridgeError"}], "B_HTTP_calls": [], "C_HTTP_calls": [{"receipt_id": "e1acaa933c2b4c719b8c5a0c2b34e3ce", "tool": "sample", "ack": {"ok": true, "receipt_id": "e1acaa933c2b4c719b8c5a0c2b34e3ce", "event_id": 1, "duplicate": false}}, {"receipt_id": "cd22baec354e4f6ea1abb94702d30b7b", "tool": "sample", "ack": {"ok": true, "receipt_id": "cd22baec354e4f6ea1abb94702d30b7b", "event_id": 2, "duplicate": false}}], "callback_count": 2, "external_tool_execution_count": 0}
+F{"case": "actor", "withdrawal_seconds": 1.3, "measured_B_seconds": 1.3032607589999827, "fixture_poll_seconds": 0.03, "ids": {"old": "84edeebea4fd470b9137909f6a51b845", "legal": null, "fresh": "e8bc38186f044b8891e2b19e3c50b719"}, "A": {"84edeebea4fd470b9137909f6a51b845": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}}, "B_after_activation": {"84edeebea4fd470b9137909f6a51b845": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}}, "B_at_close": {"84edeebea4fd470b9137909f6a51b845": {"state": "review", "reason": "authorization_denied", "attempts": 2, "byte_count": 0, "event_id": null}}, "C_before_new": {"84edeebea4fd470b9137909f6a51b845": {"state": "review", "reason": "authorization_denied", "attempts": 2, "byte_count": 0, "event_id": null}}, "C_final": {"84edeebea4fd470b9137909f6a51b845": {"state": "review", "reason": "authorization_denied", "attempts": 2, "byte_count": 0, "event_id": null}, "e8bc38186f044b8891e2b19e3c50b719": {"state": "confirmed", "reason": "", "attempts": 1, "byte_count": 0, "event_id": 1}}, "server_before_new": {"events": 0, "receipts": []}, "server_final": {"events": 1, "receipts": [["e8bc38186f044b8891e2b19e3c50b719", 1]]}, "A_HTTP_calls": [{"receipt_id": "84edeebea4fd470b9137909f6a51b845", "tool": "sample", "error": "MemoryBridgeError"}], "B_HTTP_calls": [], "C_HTTP_calls": [{"receipt_id": "e8bc38186f044b8891e2b19e3c50b719", "tool": "sample", "ack": {"ok": true, "receipt_id": "e8bc38186f044b8891e2b19e3c50b719", "event_id": 1, "duplicate": false}}], "callback_count": 2, "external_tool_execution_count": 0}
+F{"case": "tool", "withdrawal_seconds": 0.15, "measured_B_seconds": 0.15185719100000483, "fixture_poll_seconds": 0.03, "ids": {"old": "b74778b177e54d678a26148f57640103", "legal": "fb07ab128f0540ce850a4ecfb304c4ce", "fresh": "3a585d03719f4f7d9866c4f44a83a7e8"}, "A": {"b74778b177e54d678a26148f57640103": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}, "fb07ab128f0540ce850a4ecfb304c4ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 220, "event_id": null}}, "B_after_activation": {"b74778b177e54d678a26148f57640103": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}, "fb07ab128f0540ce850a4ecfb304c4ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 220, "event_id": null}}, "B_at_close": {"b74778b177e54d678a26148f57640103": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 223, "event_id": null}, "fb07ab128f0540ce850a4ecfb304c4ce": {"state": "pending", "reason": "transport_error", "attempts": 1, "byte_count": 220, "event_id": null}}, "C_before_new": {"b74778b177e54d678a26148f57640103": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 2}, "fb07ab128f0540ce850a4ecfb304c4ce": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 1}}, "C_final": {"b74778b177e54d678a26148f57640103": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 2}, "fb07ab128f0540ce850a4ecfb304c4ce": {"state": "confirmed", "reason": "", "attempts": 2, "byte_count": 0, "event_id": 1}, "3a585d03719f4f7d9866c4f44a83a7e8": {"state": "confirmed", "reason": "", "attempts": 1, "byte_count": 0, "event_id": 3}}, "server_before_new": {"events": 2, "receipts": [["b74778b177e54d678a26148f57640103", 2], ["fb07ab128f0540ce850a4ecfb304c4ce", 1]]}, "server_final": {"events": 3, "receipts": [["3a585d03719f4f7d9866c4f44a83a7e8", 3], ["b74778b177e54d678a26148f57640103", 2], ["fb07ab128f0540ce850a4ecfb304c4ce", 1]]}, "A_HTTP_calls": [{"receipt_id": "b74778b177e54d678a26148f57640103", "tool": "sample", "error": "MemoryBridgeError"}, {"receipt_id": "fb07ab128f0540ce850a4ecfb304c4ce", "tool": "status", "error": "MemoryBridgeError"}], "B_HTTP_calls": [], "C_HTTP_calls": [{"receipt_id": "fb07ab128f0540ce850a4ecfb304c4ce", "tool": "status", "ack": {"ok": true, "receipt_id": "fb07ab128f0540ce850a4ecfb304c4ce", "event_id": 1, "duplicate": false}}, {"receipt_id": "b74778b177e54d678a26148f57640103", "tool": "sample", "ack": {"ok": true, "receipt_id": "b74778b177e54d678a26148f57640103", "event_id": 2, "duplicate": false}}, {"receipt_id": "3a585d03719f4f7d9866c4f44a83a7e8", "tool": "sample", "ack": {"ok": true, "receipt_id": "3a585d03719f4f7d9866c4f44a83a7e8", "event_id": 3, "duplicate": false}}], "callback_count": 3, "external_tool_execution_count": 0}
+F
+=================================== FAILURES ===================================
+_____________________ test_webchat_withdrawal_http[short] ______________________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-2/test_webchat_withdrawal_http_s0')
+delay = 0.15
+
+    @pytest.mark.parametrize("delay", [.15, 1.3], ids=["short","long"])
+    def test_webchat_withdrawal_http(tmp_path,delay):
+>       asyncio.run(scenario(tmp_path,delay,"actor"))
+
+test_http_revocation_frozen.py:196: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/tmp/pytest-of-agent/pytest-2/test_webchat_withdrawal_http_s0')
+delay = 0.15, withdraw = 'actor', with_legal = False
+
+    async def scenario(root,delay,withdraw,with_legal=False):
+        os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"]=TOKEN
+        chat=host(root/"server")
+        path=root/"private"/"outbox.db"
+        initial_actors=[OWNER,ACTOR]
+        initial_tools=["sample","status"]
+        bactors=[OWNER] if withdraw=="actor" else initial_actors
+        btools=["status"] if withdraw=="tool" else initial_tools
+        cactors=[OWNER,ACTOR,"extra"]
+        ctools=["sample","status","extra"]
+        try:
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1",0))
+                port=reservation.getsockname()[1]
+                a=client(path,port,initial_actors,initial_tools)
+                acalls=capture(a)
+                try:
+                    await hook(chat,a,ACTOR,"sample","synthetic old fixture result")
+                    rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==1 and all(r["state"]=="pending" and r["attempts"]==1 for r in rs.values()))
+                    old_id=next(iter(rows))
+                    assert len(acalls)==1 and acalls[0].get("error")=="MemoryBridgeError"
+                    legal_id=None
+                    if with_legal:
+                        await hook(chat,a,OWNER,"status","synthetic permitted backlog")
+                        rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==2 and all(r["state"]=="pending" and r["attempts"]>=1 for r in rs.values()))
+                        legal_id=next(k for k in rows if k!=old_id)
+                    arows=small(rows)
+                finally:
+                    await a.close_receipts(LOG)
+                assert service_receipts(chat)=={"events":0,"receipts":[]}
+                b=client(path,port,bactors,btools)
+                bcalls=capture(b)
+                try:
+                    assert await b.start_receipts(LOG)
+                    b_start=time.monotonic()
+                    # Reproduce GPT's exact short/long withdrawal windows. This
+                    # delay varies only independently in the experiment, never code.
+                    b_initial=small(await inspect(b))
+                    await asyncio.sleep(delay)
+                    b_elapsed=time.monotonic()-b_start
+                    b_final=small(await inspect(b))
+                finally:
+                    await b.close_receipts(LOG)
+            # Now the genuine localhost listener can accept the actual HTTP.
+            c=client(path,port,cactors,ctools)
+            ccalls=capture(c)
+            with LocalHTTPServer(port,chat) as server:
+                thread=threading.Thread(target=server.serve_forever,args=(.03,),daemon=True)
+                thread.start()
+                try:
+                    assert await c.start_receipts(LOG)
+                    rows=await eventually(lambda:inspect(c),lambda rs:old_id in rs and rs[old_id]["state"] in ("review","confirmed"))
+                    if legal_id:
+                        rows=await eventually(lambda:inspect(c),lambda rs:rs[legal_id]["state"]=="confirmed")
+                    old_phase=small(rows)
+                    old_service=service_receipts(chat)
+                    # F10: newly completed valid callback can be delivered after C
+                    # reauthorizes actor/tool, without reviving old receipt_id.
+                    await hook(chat,c,ACTOR,"sample","synthetic new fixture result")
+                    rows=await eventually(lambda:inspect(c),lambda rs:len(rs)==(3 if legal_id else 2) and any(k not in (old_id,legal_id) and r["state"]=="confirmed" for k,r in rs.items()))
+                    fresh=next(k for k in rows if k not in (old_id,legal_id))
+                    service=service_receipts(chat)
+                    print(json.dumps(dict(case=withdraw,withdrawal_seconds=delay,
+                        measured_B_seconds=b_elapsed,fixture_poll_seconds=.03,
+                        ids={"old":old_id,"legal":legal_id,"fresh":fresh},
+                        A=arows,B_after_activation=b_initial,B_at_close=b_final,
+                        C_before_new=old_phase,C_final=small(rows),
+                        server_before_new=old_service,server_final=service,
+                        A_HTTP_calls=acalls,B_HTTP_calls=bcalls,C_HTTP_calls=ccalls,
+                        callback_count=3 if legal_id else 2,external_tool_execution_count=0),ensure_ascii=False),flush=True)
+>                   assert rows[old_id]["state"]=="review" and rows[old_id]["byte_count"]==0
+E                   AssertionError: assert ('confirmed' == 'review'
+E                     
+E                     - review
+E                     + confirmed)
+
+test_http_revocation_frozen.py:175: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  cyrene_memory:remote_memory.py:323 [Cyrene Memory] 工具记录未确认：等待补送 e1acaa933c2b4c719b8c5a0c2b34e3ce
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 1 条持久工具记录未确认
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 1 条持久工具记录未确认
+______________________ test_webchat_withdrawal_http[long] ______________________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-2/test_webchat_withdrawal_http_l0')
+delay = 1.3
+
+    @pytest.mark.parametrize("delay", [.15, 1.3], ids=["short","long"])
+    def test_webchat_withdrawal_http(tmp_path,delay):
+>       asyncio.run(scenario(tmp_path,delay,"actor"))
+
+test_http_revocation_frozen.py:196: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/tmp/pytest-of-agent/pytest-2/test_webchat_withdrawal_http_l0')
+delay = 1.3, withdraw = 'actor', with_legal = False
+
+    async def scenario(root,delay,withdraw,with_legal=False):
+        os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"]=TOKEN
+        chat=host(root/"server")
+        path=root/"private"/"outbox.db"
+        initial_actors=[OWNER,ACTOR]
+        initial_tools=["sample","status"]
+        bactors=[OWNER] if withdraw=="actor" else initial_actors
+        btools=["status"] if withdraw=="tool" else initial_tools
+        cactors=[OWNER,ACTOR,"extra"]
+        ctools=["sample","status","extra"]
+        try:
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1",0))
+                port=reservation.getsockname()[1]
+                a=client(path,port,initial_actors,initial_tools)
+                acalls=capture(a)
+                try:
+                    await hook(chat,a,ACTOR,"sample","synthetic old fixture result")
+                    rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==1 and all(r["state"]=="pending" and r["attempts"]==1 for r in rs.values()))
+                    old_id=next(iter(rows))
+                    assert len(acalls)==1 and acalls[0].get("error")=="MemoryBridgeError"
+                    legal_id=None
+                    if with_legal:
+                        await hook(chat,a,OWNER,"status","synthetic permitted backlog")
+                        rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==2 and all(r["state"]=="pending" and r["attempts"]>=1 for r in rs.values()))
+                        legal_id=next(k for k in rows if k!=old_id)
+                    arows=small(rows)
+                finally:
+                    await a.close_receipts(LOG)
+                assert service_receipts(chat)=={"events":0,"receipts":[]}
+                b=client(path,port,bactors,btools)
+                bcalls=capture(b)
+                try:
+                    assert await b.start_receipts(LOG)
+                    b_start=time.monotonic()
+                    # Reproduce GPT's exact short/long withdrawal windows. This
+                    # delay varies only independently in the experiment, never code.
+                    b_initial=small(await inspect(b))
+                    await asyncio.sleep(delay)
+                    b_elapsed=time.monotonic()-b_start
+                    b_final=small(await inspect(b))
+                finally:
+                    await b.close_receipts(LOG)
+            # Now the genuine localhost listener can accept the actual HTTP.
+            c=client(path,port,cactors,ctools)
+            ccalls=capture(c)
+            with LocalHTTPServer(port,chat) as server:
+                thread=threading.Thread(target=server.serve_forever,args=(.03,),daemon=True)
+                thread.start()
+                try:
+                    assert await c.start_receipts(LOG)
+                    rows=await eventually(lambda:inspect(c),lambda rs:old_id in rs and rs[old_id]["state"] in ("review","confirmed"))
+                    if legal_id:
+                        rows=await eventually(lambda:inspect(c),lambda rs:rs[legal_id]["state"]=="confirmed")
+                    old_phase=small(rows)
+                    old_service=service_receipts(chat)
+                    # F10: newly completed valid callback can be delivered after C
+                    # reauthorizes actor/tool, without reviving old receipt_id.
+                    await hook(chat,c,ACTOR,"sample","synthetic new fixture result")
+                    rows=await eventually(lambda:inspect(c),lambda rs:len(rs)==(3 if legal_id else 2) and any(k not in (old_id,legal_id) and r["state"]=="confirmed" for k,r in rs.items()))
+                    fresh=next(k for k in rows if k not in (old_id,legal_id))
+                    service=service_receipts(chat)
+                    print(json.dumps(dict(case=withdraw,withdrawal_seconds=delay,
+                        measured_B_seconds=b_elapsed,fixture_poll_seconds=.03,
+                        ids={"old":old_id,"legal":legal_id,"fresh":fresh},
+                        A=arows,B_after_activation=b_initial,B_at_close=b_final,
+                        C_before_new=old_phase,C_final=small(rows),
+                        server_before_new=old_service,server_final=service,
+                        A_HTTP_calls=acalls,B_HTTP_calls=bcalls,C_HTTP_calls=ccalls,
+                        callback_count=3 if legal_id else 2,external_tool_execution_count=0),ensure_ascii=False),flush=True)
+                    assert rows[old_id]["state"]=="review" and rows[old_id]["byte_count"]==0
+>                   assert b_initial[old_id]["state"]=="review" and b_initial[old_id]["byte_count"]==0, "must invalidate synchronously on successful activation"
+E                   AssertionError: must invalidate synchronously on successful activation
+E                   assert ('pending' == 'review'
+E                     
+E                     - review
+E                     + pending)
+
+test_http_revocation_frozen.py:176: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  cyrene_memory:remote_memory.py:323 [Cyrene Memory] 工具记录未确认：等待补送 84edeebea4fd470b9137909f6a51b845
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 1 条持久工具记录未确认
+WARNING  independent-fix01:remote_memory.py:286 [Cyrene Memory] 工具记录未确认：恢复授权拒绝 84edeebea4fd470b9137909f6a51b845
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 1 条持久工具记录未确认
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 1 条持久工具记录未确认
+___________ test_tool_allowlist_withdrawal_http_keeps_legal_backlog ____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-2/test_tool_allowlist_withdrawal0')
+
+    def test_tool_allowlist_withdrawal_http_keeps_legal_backlog(tmp_path):
+>       asyncio.run(scenario(tmp_path,.15,"tool",True))
+
+test_http_revocation_frozen.py:200: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/asyncio/base_events.py:691: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/tmp/pytest-of-agent/pytest-2/test_tool_allowlist_withdrawal0')
+delay = 0.15, withdraw = 'tool', with_legal = True
+
+    async def scenario(root,delay,withdraw,with_legal=False):
+        os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"]=TOKEN
+        chat=host(root/"server")
+        path=root/"private"/"outbox.db"
+        initial_actors=[OWNER,ACTOR]
+        initial_tools=["sample","status"]
+        bactors=[OWNER] if withdraw=="actor" else initial_actors
+        btools=["status"] if withdraw=="tool" else initial_tools
+        cactors=[OWNER,ACTOR,"extra"]
+        ctools=["sample","status","extra"]
+        try:
+            with socket.socket() as reservation:
+                reservation.bind(("127.0.0.1",0))
+                port=reservation.getsockname()[1]
+                a=client(path,port,initial_actors,initial_tools)
+                acalls=capture(a)
+                try:
+                    await hook(chat,a,ACTOR,"sample","synthetic old fixture result")
+                    rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==1 and all(r["state"]=="pending" and r["attempts"]==1 for r in rs.values()))
+                    old_id=next(iter(rows))
+                    assert len(acalls)==1 and acalls[0].get("error")=="MemoryBridgeError"
+                    legal_id=None
+                    if with_legal:
+                        await hook(chat,a,OWNER,"status","synthetic permitted backlog")
+                        rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==2 and all(r["state"]=="pending" and r["attempts"]>=1 for r in rs.values()))
+                        legal_id=next(k for k in rows if k!=old_id)
+                    arows=small(rows)
+                finally:
+                    await a.close_receipts(LOG)
+                assert service_receipts(chat)=={"events":0,"receipts":[]}
+                b=client(path,port,bactors,btools)
+                bcalls=capture(b)
+                try:
+                    assert await b.start_receipts(LOG)
+                    b_start=time.monotonic()
+                    # Reproduce GPT's exact short/long withdrawal windows. This
+                    # delay varies only independently in the experiment, never code.
+                    b_initial=small(await inspect(b))
+                    await asyncio.sleep(delay)
+                    b_elapsed=time.monotonic()-b_start
+                    b_final=small(await inspect(b))
+                finally:
+                    await b.close_receipts(LOG)
+            # Now the genuine localhost listener can accept the actual HTTP.
+            c=client(path,port,cactors,ctools)
+            ccalls=capture(c)
+            with LocalHTTPServer(port,chat) as server:
+                thread=threading.Thread(target=server.serve_forever,args=(.03,),daemon=True)
+                thread.start()
+                try:
+                    assert await c.start_receipts(LOG)
+                    rows=await eventually(lambda:inspect(c),lambda rs:old_id in rs and rs[old_id]["state"] in ("review","confirmed"))
+                    if legal_id:
+                        rows=await eventually(lambda:inspect(c),lambda rs:rs[legal_id]["state"]=="confirmed")
+                    old_phase=small(rows)
+                    old_service=service_receipts(chat)
+                    # F10: newly completed valid callback can be delivered after C
+                    # reauthorizes actor/tool, without reviving old receipt_id.
+                    await hook(chat,c,ACTOR,"sample","synthetic new fixture result")
+                    rows=await eventually(lambda:inspect(c),lambda rs:len(rs)==(3 if legal_id else 2) and any(k not in (old_id,legal_id) and r["state"]=="confirmed" for k,r in rs.items()))
+                    fresh=next(k for k in rows if k not in (old_id,legal_id))
+                    service=service_receipts(chat)
+                    print(json.dumps(dict(case=withdraw,withdrawal_seconds=delay,
+                        measured_B_seconds=b_elapsed,fixture_poll_seconds=.03,
+                        ids={"old":old_id,"legal":legal_id,"fresh":fresh},
+                        A=arows,B_after_activation=b_initial,B_at_close=b_final,
+                        C_before_new=old_phase,C_final=small(rows),
+                        server_before_new=old_service,server_final=service,
+                        A_HTTP_calls=acalls,B_HTTP_calls=bcalls,C_HTTP_calls=ccalls,
+                        callback_count=3 if legal_id else 2,external_tool_execution_count=0),ensure_ascii=False),flush=True)
+>                   assert rows[old_id]["state"]=="review" and rows[old_id]["byte_count"]==0
+E                   AssertionError: assert ('confirmed' == 'review'
+E                     
+E                     - review
+E                     + confirmed)
+
+test_http_revocation_frozen.py:175: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  cyrene_memory:remote_memory.py:323 [Cyrene Memory] 工具记录未确认：等待补送 b74778b177e54d678a26148f57640103
+WARNING  cyrene_memory:remote_memory.py:323 [Cyrene Memory] 工具记录未确认：等待补送 fb07ab128f0540ce850a4ecfb304c4ce
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 2 条持久工具记录未确认
+WARNING  independent-fix01:remote_memory.py:461 [Cyrene Memory] 插件关闭，仍有 2 条持久工具记录未确认
+=============================== warnings summary ===============================
+base/standalone.py:35
+  /workspace/shared/r2302fix1/http/base/standalone.py:35: DeprecationWarning: __package__ != __spec__.parent
+    from .page_api import PAGE_API_PREFIX
+
+base/standalone.py:36
+  /workspace/shared/r2302fix1/http/base/standalone.py:36: DeprecationWarning: __package__ != __spec__.parent
+    from .remote_memory import BRIDGE_PATH
+
+base/standalone.py:37
+  /workspace/shared/r2302fix1/http/base/standalone.py:37: DeprecationWarning: __package__ != __spec__.parent
+    from .standalone_app import LocalChat
+
+base/standalone.py:38
+  /workspace/shared/r2302fix1/http/base/standalone.py:38: DeprecationWarning: __package__ != __spec__.parent
+    from .standalone_model import ModelError
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test_http_revocation_frozen.py::test_webchat_withdrawal_http[short] - ...
+FAILED test_http_revocation_frozen.py::test_webchat_withdrawal_http[long] - A...
+FAILED test_http_revocation_frozen.py::test_tool_allowlist_withdrawal_http_keeps_legal_backlog
+3 failed, 4 warnings in 4.04s

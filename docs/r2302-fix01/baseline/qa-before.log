@@ -1,0 +1,358 @@
+FFFFFFFFFFFF....                                                         [100%]
+=================================== FAILURES ===================================
+____________ test_activation_revalidates_all_states[alias-pending] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100832c8f0>
+state = 'pending', cut = 'alias'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+____________ test_activation_revalidates_all_states[alias-delayed] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al1')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100832fce0>
+state = 'delayed', cut = 'alias'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+____________ test_activation_revalidates_all_states[alias-sending] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al2')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736c0e0>
+state = 'sending', cut = 'alias'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'sending' == 'review'
+E         
+E         - review
+E         + sending
+
+test_policy_matrix.py:67: AssertionError
+_____________ test_activation_revalidates_all_states[alias-review] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al3')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736d070>
+state = 'review', cut = 'alias'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+        assert after[REVOKED]['state']=='review'
+>       assert after[REVOKED]['byte_count']==0
+E       assert 216 == 0
+
+test_policy_matrix.py:68: AssertionError
+___________ test_activation_revalidates_all_states[platform-pending] ___________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al4')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736dc70>
+state = 'pending', cut = 'platform'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+___________ test_activation_revalidates_all_states[platform-delayed] ___________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al5')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736ea20>
+state = 'delayed', cut = 'platform'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+___________ test_activation_revalidates_all_states[platform-sending] ___________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al6')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736f9e0>
+state = 'sending', cut = 'platform'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'sending' == 'review'
+E         
+E         - review
+E         + sending
+
+test_policy_matrix.py:67: AssertionError
+___________ test_activation_revalidates_all_states[platform-review] ____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al7')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f1007383e30>
+state = 'review', cut = 'platform'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+        assert after[REVOKED]['state']=='review'
+>       assert after[REVOKED]['byte_count']==0
+E       assert 216 == 0
+
+test_policy_matrix.py:68: AssertionError
+_____________ test_activation_revalidates_all_states[tool-pending] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al8')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f1007380e90>
+state = 'pending', cut = 'tool'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+_____________ test_activation_revalidates_all_states[tool-delayed] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al9')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736d760>
+state = 'delayed', cut = 'tool'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_policy_matrix.py:67: AssertionError
+_____________ test_activation_revalidates_all_states[tool-sending] _____________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al10')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736e090>
+state = 'sending', cut = 'tool'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+>       assert after[REVOKED]['state']=='review'
+E       AssertionError: assert 'sending' == 'review'
+E         
+E         - review
+E         + sending
+
+test_policy_matrix.py:67: AssertionError
+_____________ test_activation_revalidates_all_states[tool-review] ______________
+
+tmp_path = PosixPath('/tmp/pytest-of-agent/pytest-4/test_activation_revalidates_al11')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f100736c530>
+state = 'review', cut = 'tool'
+
+    @pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+    @pytest.mark.parametrize('cut',['alias','platform','tool'])
+    def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+        monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+        path=tmp_path/'queue'/'outbox.sqlite'
+        a=activate(path,BASE)
+        old=set_state(a,state)
+        a.enqueue(OWNER,body(LEGAL,'ordinary'))
+        before=rows(a)
+        legal_raw=raw(a,LEGAL)
+        assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+        change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+                'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+        b=activate(path,{**BASE,**change})
+        after=rows(b)
+        # Immediately after B activation, BEFORE any worker or reconsider touch.
+        assert after[REVOKED]['state']=='review'
+>       assert after[REVOKED]['byte_count']==0
+E       assert 216 == 0
+
+test_policy_matrix.py:68: AssertionError
+=========================== short test summary info ============================
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[alias-pending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[alias-delayed]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[alias-sending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[alias-review]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[platform-pending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[platform-delayed]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[platform-sending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[platform-review]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[tool-pending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[tool-delayed]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[tool-sending]
+FAILED test_policy_matrix.py::test_activation_revalidates_all_states[tool-review]
+12 failed, 4 passed in 0.21s

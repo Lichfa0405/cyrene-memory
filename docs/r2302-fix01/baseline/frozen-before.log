@@ -1,0 +1,193 @@
+F.FFFF.FFF.                                                              [100%]
+=================================== FAILURES ===================================
+__________________ test_F01_delayed_short_revocation_regrant ___________________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F01_delayed_short_revocat0/outbox/queue.db')
+
+    def test_F01_delayed_short_revocation_regrant(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a)
+        before=raw(dbpath,BAD); assert before["available_at"]>before["updated_at"]
+        _,b=create(dbpath,cfg(actors=["owner"]))
+        # No call to claim/worker; policy activation itself must record withdrawal.
+        _,c=create(dbpath,cfg(actors=["owner","astrbot","extra"]))
+        c.clock=lambda: before["available_at"]+2
+>       assert c.claim() is None
+E       AssertionError: assert Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'webchat', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='35c2b6624c1d4a62a96e6b46c8afcd14', lease_until=1798365807.1626549) is None
+E        +  where Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'webchat', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='35c2b6624c1d4a62a96e6b46c8afcd14', lease_until=1798365807.1626549) = claim()
+E        +    where claim = <durable_outbox.DurableOutbox object at 0x7f97e300fa40>.claim
+
+test_revocation_frozen.py:76: AssertionError
+______________ test_F03_removed_tool_readded_before_due_or_claim _______________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F03_removed_tool_readded_0/outbox/queue.db')
+
+    def test_F03_removed_tool_readded_before_due_or_claim(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a,identity=OWNER)
+        before=raw(dbpath,BAD)
+        _,b=create(dbpath,cfg(tools=["sample"]))
+        _,c=create(dbpath,cfg(tools=["sample","fixture","other"]))
+        c.clock=lambda:before["available_at"]+2
+>       assert c.claim() is None
+E       AssertionError: assert Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'fixture', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='cacb3d3691614863a9f2e1d13cb26ce0', lease_until=1798365807.2116494) is None
+E        +  where Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'fixture', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='cacb3d3691614863a9f2e1d13cb26ce0', lease_until=1798365807.2116494) = claim()
+E        +    where claim = <durable_outbox.DurableOutbox object at 0x7f97e3010500>.claim
+
+test_revocation_frozen.py:97: AssertionError
+______________ test_F04_webchat_source_actor_not_normalized_owner ______________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F04_webchat_source_actor_0/outbox/queue.db')
+
+    def test_F04_webchat_source_actor_not_normalized_owner(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a)
+        _,b=create(dbpath,cfg(actors=["owner"]))
+        # Exact activation boundary: irrespective of restored authorization.
+>       denied(dbpath)
+
+test_revocation_frozen.py:104: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F04_webchat_source_actor_0/outbox/queue.db')
+key = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    def denied(path,key=BAD):
+        row=raw(path,key)
+>       assert row["state"]=="review", row["state"]
+E       AssertionError: pending
+E       assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_revocation_frozen.py:63: AssertionError
+____________ test_F05_inflight_lease_revocation_and_late_settlement ____________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F05_inflight_lease_revoca0/outbox/queue.db')
+
+    def test_F05_inflight_lease_revocation_and_late_settlement(dbpath):
+        _,a=create(dbpath,cfg()); a.enqueue(WEB,make_payload(BAD)); lease=a.claim()
+        assert lease and a.is_current(lease)
+        _,b=create(dbpath,cfg(actors=["owner"]))
+        with pytest.raises(ValueError,match="configuration_mismatch"):
+            a.confirm(lease,1,False)
+        _,c=create(dbpath,cfg(actors=["owner","astrbot","extra"]))
+        c.clock=lambda:lease.lease_until+1
+>       assert c.claim() is None
+E       AssertionError: assert Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'webchat', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='43d6f31813b34cd59aecd66c2ada1d37', lease_until=1798365835.2459118) is None
+E        +  where Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'webchat', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='43d6f31813b34cd59aecd66c2ada1d37', lease_until=1798365835.2459118) = claim()
+E        +    where claim = <durable_outbox.DurableOutbox object at 0x7f97e3011430>.claim
+
+test_revocation_frozen.py:116: AssertionError
+________ test_F06_legal_backlog_survives_revocation_and_capacity_change ________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F06_legal_backlog_survive0/outbox/queue.db')
+
+    def test_F06_legal_backlog_survives_revocation_and_capacity_change(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a); a.enqueue(OWNER,make_payload(GOOD))
+        before=raw(dbpath,GOOD)
+        _,b=create(dbpath,cfg(actors=["owner"],durable_outbox_max_records=2048))
+        legal=raw(dbpath,GOOD)
+        for field in ("identity_json","payload_json","payload_hash","byte_count","attempts","attempt_limit","available_at","expires_at"):
+            assert legal[field]==before[field],field
+        lease=b.claim(); assert lease and lease.receipt_id==GOOD
+        assert b.confirm(lease,7,False)
+>       denied(dbpath)
+
+test_revocation_frozen.py:129: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F06_legal_backlog_survive0/outbox/queue.db')
+key = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    def denied(path,key=BAD):
+        row=raw(path,key)
+>       assert row["state"]=="review", row["state"]
+E       AssertionError: pending
+E       assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_revocation_frozen.py:63: AssertionError
+___________ test_F08_concurrent_different_configuration_os_processes ___________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F08_concurrent_different_0/outbox/queue.db')
+
+    def test_F08_concurrent_different_configuration_os_processes(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a)
+        ctx=mp.get_context("fork")
+        start=ctx.Event(); results=ctx.Queue()
+        procs=[ctx.Process(target=worker,args=(dbpath,conf,start,results))
+               for conf in (cfg(actors=["owner"]),cfg(actors=["owner","astrbot","extra"]))]
+        for p in procs:p.start()
+        start.set()
+        try:
+            for p in procs:p.join(15);assert p.exitcode==0
+            reports=[results.get(timeout=2),results.get(timeout=2)]
+            assert all(r[0]=="ok" for r in reports),reports
+            assert len({r[1] for r in reports})==2
+            with sqlite3.connect(dbpath) as db:
+                assert db.execute("SELECT count(*) FROM outbox_retired_config").fetchone()[0]==2
+>           denied(dbpath)
+
+test_revocation_frozen.py:174: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+path = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F08_concurrent_different_0/outbox/queue.db')
+key = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+
+    def denied(path,key=BAD):
+        row=raw(path,key)
+>       assert row["state"]=="review", row["state"]
+E       AssertionError: pending
+E       assert 'pending' == 'review'
+E         
+E         - review
+E         + pending
+
+test_revocation_frozen.py:63: AssertionError
+___________ test_F09_review_reconsider_cannot_resurrect_revoked_data ___________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F09_review_reconsider_can0/outbox/queue.db')
+
+    def test_F09_review_reconsider_cannot_resurrect_revoked_data(dbpath):
+        _,a=create(dbpath,cfg());a.enqueue(WEB,make_payload(BAD));lease=a.claim()
+        assert a.review(lease,"invalid_ack")
+        assert raw(dbpath,BAD)["byte_count"]>0
+        _,b=create(dbpath,cfg(actors=["owner"]))
+        _,c=create(dbpath,cfg(actors=["owner","astrbot","extra"]))
+>       assert not c.reconsider(BAD)
+E       AssertionError: assert not True
+E        +  where True = reconsider('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+E        +    where reconsider = <durable_outbox.DurableOutbox object at 0x7f97e30178c0>.reconsider
+
+test_revocation_frozen.py:186: AssertionError
+_________ test_F10_old_revoked_id_stays_dead_new_legal_id_deliverable __________
+
+dbpath = PosixPath('/tmp/pytest-of-agent/pytest-1/test_F10_old_revoked_id_stays_0/outbox/queue.db')
+
+    def test_F10_old_revoked_id_stays_dead_new_legal_id_deliverable(dbpath):
+        _,a=create(dbpath,cfg()); delayed(a)
+        before=raw(dbpath,BAD)
+        _,b=create(dbpath,cfg(actors=["owner"]))
+        _,c=create(dbpath,cfg(actors=["owner","astrbot","extra"]))
+        assert c.enqueue(WEB,make_payload(BAD))==BAD # idempotent, not reactivated
+        c.clock=lambda:before["available_at"]+1
+        assert c.enqueue(WEB,make_payload(NEW))==NEW
+>       lease=c.claim(); assert lease and lease.receipt_id==NEW
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert (Lease(receipt_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', identity={'platform_id': 'webchat', 'sender_id': 'owner', 'sessio...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}, attempt=2, token='6065a5534f3748999206d60fe7a943a9', lease_until=1798365806.3407838) and 'aaaaaaaaaaaa...aaaaaaaaaaaaa' == 'cccccccccccc...ccccccccccccc'
+E         
+E         - cccccccccccccccccccccccccccccccc
+E         + aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+
+test_revocation_frozen.py:197: AssertionError
+=========================== short test summary info ============================
+FAILED test_revocation_frozen.py::test_F01_delayed_short_revocation_regrant
+FAILED test_revocation_frozen.py::test_F03_removed_tool_readded_before_due_or_claim
+FAILED test_revocation_frozen.py::test_F04_webchat_source_actor_not_normalized_owner
+FAILED test_revocation_frozen.py::test_F05_inflight_lease_revocation_and_late_settlement
+FAILED test_revocation_frozen.py::test_F06_legal_backlog_survives_revocation_and_capacity_change
+FAILED test_revocation_frozen.py::test_F08_concurrent_different_configuration_os_processes
+FAILED test_revocation_frozen.py::test_F09_review_reconsider_cannot_resurrect_revoked_data
+FAILED test_revocation_frozen.py::test_F10_old_revoked_id_stays_dead_new_legal_id_deliverable
+8 failed, 3 passed in 0.33s
