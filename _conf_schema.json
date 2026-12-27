@@ -11,7 +11,43 @@
       "tool_receipts_enabled": {
         "type": "bool",
         "default": false,
-        "description": "实验性工具记录回执。须先升级独立服务。最多暂存 32 条，进程重启会丢弃未确认项。仅补送记录，绝不重新执行工具。"
+        "description": "实验性工具记录回执。须先升级独立服务。默认内存暂存最多 32 条，进程重启会丢弃；独立持久开关另配。仅补送记录，绝不重新执行工具。"
+      },
+      "durable_outbox_enabled": {
+        "type": "bool",
+        "default": false,
+        "description": "实验性持久工具记录补送。须同时开启 tool_receipts_enabled；独立私有 SQLite，不使用正式记忆库。默认关闭；原回执号恢复，绝不重新执行工具。"
+      },
+      "durable_outbox_allowed_tools": {
+        "type": "list",
+        "default": [],
+        "description": "已由管理员确认适合持久化的低风险工具名精确列表。默认空，禁止持久化；敏感内容检测另行拒绝，无法保证任意未标记秘密的检测。",
+        "items": {"type": "string", "default": ""}
+      },
+      "durable_outbox_max_records": {
+        "type": "int",
+        "default": 1024,
+        "description": "本地补送队列最大记录数（含限期内回执元数据）。超限未确认，不回退其他队列。"
+      },
+      "durable_outbox_max_bytes": {
+        "type": "int",
+        "default": 16000000,
+        "description": "本地补送队列累计载荷字节上限。"
+      },
+      "durable_outbox_max_age": {
+        "type": "int",
+        "default": 86400,
+        "description": "未确认记录最长保留秒数，超期移除载荷并记账。"
+      },
+      "durable_outbox_max_attempts": {
+        "type": "int",
+        "default": 12,
+        "description": "单条记录最大领取/发送次数。人工重审不会重置累计次数。"
+      },
+      "durable_outbox_lease_seconds": {
+        "type": "int",
+        "default": 30,
+        "description": "跨进程领取租约秒数。须覆盖 HTTP 请求超时（8 秒）；旧租约回执不得覆盖新状态。"
       },
       "endpoint": {
         "type": "string",

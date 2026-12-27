@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import time
 import sqlite3
 import json
@@ -61,6 +62,7 @@ class CyreneMemoryPlugin(Star):
         self.remote_memory = None
         if remote_config.get("enabled", False):
             self.remote_memory = RemoteMemory(remote_config)
+            self.remote_memory.start_background(logger)
             self._pilot_direct = WeakKeyDictionary()
             # remote 模式下不打开本地库：记忆读写与面板都经桥接交给独立程序，
             # 保证只有一处写入口径（因此不设置 self.storage）。
@@ -431,6 +433,9 @@ class CyreneMemoryPlugin(Star):
             logger.warning(f"[Cyrene Memory] 注入失败: {e}")
 
     async def _request_remote_memory(self, event, req):
+        start = getattr(self.remote_memory, "start_background", None)
+        if start is not None:
+            start(logger)
         identity = self.remote_memory.identity(event)
         if identity is None or self._is_cron_event(event):
             return
@@ -575,6 +580,20 @@ class CyreneMemoryPlugin(Star):
                 self._qvec_cache.pop(oldest, None)
             self._qvec_cache[query] = (time.time(), vec)
         return vec
+
+    async def initialize(self):
+        """Resume durable receipts on host startup, including reload without events."""
+        inherited = getattr(super(), "initialize", None)
+        if inherited is not None:
+            result = inherited()
+            if inspect.isawaitable(result):
+                await result
+        client = getattr(self, "remote_memory", None)
+        if client is not None:
+            # Constructor may have run outside any event loop. Start bounded
+            # autonomous recovery as well as one awaited initialization.
+            client.start_background(logger)
+            await client.start_receipts(logger)
 
     async def terminate(self):
         """插件重载/卸载：取消登记过的后台任务，并清掉向量缓存。"""
@@ -1435,8 +1454,13 @@ class CyreneMemoryPlugin(Star):
                 if isinstance(output, list):
                     output = "\n".join(str(getattr(part, "text", part)) for part in output)
                 try:
-                    fields = dict(name=str(name), arguments=str(tool_args)[:300],
-                                  output=str(output)[:200000])
+                    fields = dict(name=str(name), arguments=str(tool_args), output=str(output))
+                    if getattr(client, "durable_requested", False):
+                        await client.record_receipt(identity, fields, logger,
+                                                    source_actor=event.get_sender_id())
+                        return
+                    fields = dict(name=fields["name"], arguments=fields["arguments"][:300],
+                                  output=fields["output"][:200000])
                     if getattr(client, "receipts_enabled", False):
                         client.queue_receipt(identity, fields, logger)
                         return
