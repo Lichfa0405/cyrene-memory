@@ -1,0 +1,200 @@
+"""Frozen actual HTTP regression for Fix01. All identities/tools/results are synthetic."""
+import asyncio
+import copy
+from contextlib import closing
+import json
+import logging
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(os.environ["CHECKOUT"]).resolve()
+sys.path.insert(0, str(ROOT))
+from remote_memory import RemoteMemory
+from standalone import LocalChat, LocalHTTPServer
+
+LOG = logging.getLogger("independent-fix01")
+TOKEN = "b"*48
+ACTOR = "astrbot"
+OWNER = "owner"
+
+
+def client(path,port,actors,tools):
+    c=RemoteMemory(dict(endpoint=f"http://127.0.0.1:{port}", platform_id="fixture",
+              sender_id=OWNER, platform_ids=["fixture","webchat"], sender_ids=actors,
+              tool_receipts_enabled=True, durable_outbox_enabled=True,
+              durable_outbox_allowed_tools=tools),outbox_path=path)
+    # Same controlled poll cadence as existing integration test fixture
+    # test_durable_outbox_integration.make_client on the untouched baseline.
+    # This is NOT a suggested production polling change, and frozen in all runs.
+    c._OUTBOX_POLL=.03
+    return c
+
+
+def host(root):
+    root.mkdir()
+    return LocalChat(root,{"owner_user_id":OWNER,
+        "models":{"default":{"model":"fixture","base_url":"http://127.0.0.1:1/v1"}},
+        "memory":{"reflection":{"enabled":False},"embedding":{"enabled":False},
+                  "memory_injection":{"enabled":True},"core_shadow_enable":False,
+                  "core_recall_pilot_enable":False},
+        "astrbot_bridge":{"enabled":True,"platform_id":"fixture",
+                          "platform_ids":["fixture","webchat"],"sender_id":OWNER,
+                          "tool_receipts_enabled":True}})
+
+
+def service_receipts(chat):
+    with closing(chat.plugin.storage._conn()) as db:
+        count=db.execute("SELECT count(*) FROM event_stream WHERE kind='tool'").fetchone()[0]
+        has=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_bridge_receipts'").fetchone()
+        pairs=[] if not has else [list(row) for row in db.execute(
+            "SELECT receipt_id,event_id FROM tool_bridge_receipts ORDER BY receipt_id")]
+    return {"events":count,"receipts":pairs}
+
+
+def capture(c):
+    original=c._post
+    calls=[]
+    def post(msg):
+        if msg.get("action")!="tool_receipt":
+            return original(msg)
+        item={"receipt_id":msg["receipt_id"],"tool":msg["name"]}
+        calls.append(item)
+        try:
+            result=original(msg)
+        except Exception as exc:
+            item["error"]=type(exc).__name__
+            raise
+        item["ack"]=result
+        return result
+    c._post=post
+    return calls
+
+
+async def hook(chat,c,actor,tool,output):
+    plugin=copy.copy(chat.plugin)
+    plugin.remote_memory=c
+    event=sys.modules[type(chat).__module__].AstrMessageEvent(
+        "",actor,"fixture-session",namespace="webchat" if actor==ACTOR else "fixture")
+    await plugin.on_tool_respond(event,SimpleNamespace(name=tool),{},SimpleNamespace(content=output))
+
+
+async def inspect(c):
+    return {r["receipt_id"]:r for r in await c.inspect_receipts()}
+
+
+async def eventually(fn,predicate,timeout=8):
+    until=time.monotonic()+timeout
+    while True:
+        data=await fn()
+        if predicate(data):return data
+        assert time.monotonic()<until, data
+        await asyncio.sleep(.01)
+
+
+def small(rows):
+    return {k:{f:v[f] for f in ("state","reason","attempts","byte_count","event_id")} for k,v in rows.items()}
+
+
+async def scenario(root,delay,withdraw,with_legal=False):
+    os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"]=TOKEN
+    chat=host(root/"server")
+    path=root/"private"/"outbox.db"
+    initial_actors=[OWNER,ACTOR]
+    initial_tools=["sample","status"]
+    bactors=[OWNER] if withdraw=="actor" else initial_actors
+    btools=["status"] if withdraw=="tool" else initial_tools
+    cactors=[OWNER,ACTOR,"extra"]
+    ctools=["sample","status","extra"]
+    try:
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1",0))
+            port=reservation.getsockname()[1]
+            a=client(path,port,initial_actors,initial_tools)
+            acalls=capture(a)
+            try:
+                await hook(chat,a,ACTOR,"sample","synthetic old fixture result")
+                rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==1 and all(r["state"]=="pending" and r["attempts"]==1 for r in rs.values()))
+                old_id=next(iter(rows))
+                assert len(acalls)==1 and acalls[0].get("error")=="MemoryBridgeError"
+                legal_id=None
+                if with_legal:
+                    await hook(chat,a,OWNER,"status","synthetic permitted backlog")
+                    rows=await eventually(lambda:inspect(a),lambda rs:len(rs)==2 and all(r["state"]=="pending" and r["attempts"]>=1 for r in rs.values()))
+                    legal_id=next(k for k in rows if k!=old_id)
+                arows=small(rows)
+            finally:
+                await a.close_receipts(LOG)
+            assert service_receipts(chat)=={"events":0,"receipts":[]}
+            b=client(path,port,bactors,btools)
+            bcalls=capture(b)
+            try:
+                assert await b.start_receipts(LOG)
+                b_start=time.monotonic()
+                # Reproduce GPT's exact short/long withdrawal windows. This
+                # delay varies only independently in the experiment, never code.
+                b_initial=small(await inspect(b))
+                await asyncio.sleep(delay)
+                b_elapsed=time.monotonic()-b_start
+                b_final=small(await inspect(b))
+            finally:
+                await b.close_receipts(LOG)
+        # Now the genuine localhost listener can accept the actual HTTP.
+        c=client(path,port,cactors,ctools)
+        ccalls=capture(c)
+        with LocalHTTPServer(port,chat) as server:
+            thread=threading.Thread(target=server.serve_forever,args=(.03,),daemon=True)
+            thread.start()
+            try:
+                assert await c.start_receipts(LOG)
+                rows=await eventually(lambda:inspect(c),lambda rs:old_id in rs and rs[old_id]["state"] in ("review","confirmed"))
+                if legal_id:
+                    rows=await eventually(lambda:inspect(c),lambda rs:rs[legal_id]["state"]=="confirmed")
+                old_phase=small(rows)
+                old_service=service_receipts(chat)
+                # F10: newly completed valid callback can be delivered after C
+                # reauthorizes actor/tool, without reviving old receipt_id.
+                await hook(chat,c,ACTOR,"sample","synthetic new fixture result")
+                rows=await eventually(lambda:inspect(c),lambda rs:len(rs)==(3 if legal_id else 2) and any(k not in (old_id,legal_id) and r["state"]=="confirmed" for k,r in rs.items()))
+                fresh=next(k for k in rows if k not in (old_id,legal_id))
+                service=service_receipts(chat)
+                print(json.dumps(dict(case=withdraw,withdrawal_seconds=delay,
+                    measured_B_seconds=b_elapsed,fixture_poll_seconds=.03,
+                    ids={"old":old_id,"legal":legal_id,"fresh":fresh},
+                    A=arows,B_after_activation=b_initial,B_at_close=b_final,
+                    C_before_new=old_phase,C_final=small(rows),
+                    server_before_new=old_service,server_final=service,
+                    A_HTTP_calls=acalls,B_HTTP_calls=bcalls,C_HTTP_calls=ccalls,
+                    callback_count=3 if legal_id else 2,external_tool_execution_count=0),ensure_ascii=False),flush=True)
+                assert rows[old_id]["state"]=="review" and rows[old_id]["byte_count"]==0
+                assert b_initial[old_id]["state"]=="review" and b_initial[old_id]["byte_count"]==0, "must invalidate synchronously on successful activation"
+                assert old_phase[old_id]["state"]=="review" and old_phase[old_id]["byte_count"]==0
+                assert old_id not in {r[0] for r in old_service["receipts"]}
+                assert old_service["events"]==int(legal_id is not None)
+                assert old_id not in {r[0] for r in service["receipts"]}
+                assert fresh in {r[0] for r in service["receipts"]}
+                if legal_id: assert legal_id in {r[0] for r in service["receipts"]}
+                assert service["events"]==1+int(legal_id is not None)
+                assert not any(r["receipt_id"]==old_id for r in ccalls)
+                assert not await c.reconsider_receipt(old_id,LOG)
+            finally:
+                await c.close_receipts(LOG)
+                await asyncio.to_thread(server.shutdown)
+                thread.join()
+    finally:
+        await chat.close()
+
+
+@pytest.mark.parametrize("delay", [.15, 1.3], ids=["short","long"])
+def test_webchat_withdrawal_http(tmp_path,delay):
+    asyncio.run(scenario(tmp_path,delay,"actor"))
+
+
+def test_tool_allowlist_withdrawal_http_keeps_legal_backlog(tmp_path):
+    asyncio.run(scenario(tmp_path,.15,"tool",True))

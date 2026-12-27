@@ -1,0 +1,708 @@
+[
+  {
+    "case": "actor",
+    "withdrawal_seconds": 0.15,
+    "measured_B_seconds": 0.1540551649999884,
+    "fixture_poll_seconds": 0.03,
+    "ids": {
+      "old": "acc19ad0af074be3853c8ee2df6fcc9e",
+      "legal": null,
+      "fresh": "5b5e53a5cab24086af6f333409412fce"
+    },
+    "A": {
+      "acc19ad0af074be3853c8ee2df6fcc9e": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "acc19ad0af074be3853c8ee2df6fcc9e": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "acc19ad0af074be3853c8ee2df6fcc9e": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "acc19ad0af074be3853c8ee2df6fcc9e": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_final": {
+      "acc19ad0af074be3853c8ee2df6fcc9e": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "5b5e53a5cab24086af6f333409412fce": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "server_before_new": {
+      "events": 0,
+      "receipts": []
+    },
+    "server_final": {
+      "events": 1,
+      "receipts": [
+        [
+          "5b5e53a5cab24086af6f333409412fce",
+          1
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "acc19ad0af074be3853c8ee2df6fcc9e",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "5b5e53a5cab24086af6f333409412fce",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "5b5e53a5cab24086af6f333409412fce",
+          "event_id": 1,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 2,
+    "external_tool_execution_count": 0
+  },
+  {
+    "case": "actor",
+    "withdrawal_seconds": 1.3,
+    "measured_B_seconds": 1.3039928980000468,
+    "fixture_poll_seconds": 0.03,
+    "ids": {
+      "old": "e3ab98ece0d8428daaafef9a0d354676",
+      "legal": null,
+      "fresh": "bc1754573fb444e8a8fe1dfb68edb724"
+    },
+    "A": {
+      "e3ab98ece0d8428daaafef9a0d354676": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "e3ab98ece0d8428daaafef9a0d354676": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "e3ab98ece0d8428daaafef9a0d354676": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "e3ab98ece0d8428daaafef9a0d354676": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_final": {
+      "e3ab98ece0d8428daaafef9a0d354676": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "bc1754573fb444e8a8fe1dfb68edb724": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "server_before_new": {
+      "events": 0,
+      "receipts": []
+    },
+    "server_final": {
+      "events": 1,
+      "receipts": [
+        [
+          "bc1754573fb444e8a8fe1dfb68edb724",
+          1
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "e3ab98ece0d8428daaafef9a0d354676",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "bc1754573fb444e8a8fe1dfb68edb724",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "bc1754573fb444e8a8fe1dfb68edb724",
+          "event_id": 1,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 2,
+    "external_tool_execution_count": 0
+  },
+  {
+    "case": "tool",
+    "withdrawal_seconds": 0.15,
+    "measured_B_seconds": 0.1534524430000488,
+    "fixture_poll_seconds": 0.03,
+    "ids": {
+      "old": "e9c0c962fa184bd7ab7ff7532b67953a",
+      "legal": "9b975dfac88148cca53597eb48515955",
+      "fresh": "6ceb9d70b1cb49ea84eb4f835e21595b"
+    },
+    "A": {
+      "e9c0c962fa184bd7ab7ff7532b67953a": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      },
+      "9b975dfac88148cca53597eb48515955": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "e9c0c962fa184bd7ab7ff7532b67953a": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "9b975dfac88148cca53597eb48515955": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "e9c0c962fa184bd7ab7ff7532b67953a": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "9b975dfac88148cca53597eb48515955": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "e9c0c962fa184bd7ab7ff7532b67953a": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "9b975dfac88148cca53597eb48515955": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 2,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "C_final": {
+      "e9c0c962fa184bd7ab7ff7532b67953a": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "9b975dfac88148cca53597eb48515955": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 2,
+        "byte_count": 0,
+        "event_id": 1
+      },
+      "6ceb9d70b1cb49ea84eb4f835e21595b": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 2
+      }
+    },
+    "server_before_new": {
+      "events": 1,
+      "receipts": [
+        [
+          "9b975dfac88148cca53597eb48515955",
+          1
+        ]
+      ]
+    },
+    "server_final": {
+      "events": 2,
+      "receipts": [
+        [
+          "6ceb9d70b1cb49ea84eb4f835e21595b",
+          2
+        ],
+        [
+          "9b975dfac88148cca53597eb48515955",
+          1
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "e9c0c962fa184bd7ab7ff7532b67953a",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      },
+      {
+        "receipt_id": "9b975dfac88148cca53597eb48515955",
+        "tool": "status",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "9b975dfac88148cca53597eb48515955",
+        "tool": "status",
+        "ack": {
+          "ok": true,
+          "receipt_id": "9b975dfac88148cca53597eb48515955",
+          "event_id": 1,
+          "duplicate": false
+        }
+      },
+      {
+        "receipt_id": "6ceb9d70b1cb49ea84eb4f835e21595b",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "6ceb9d70b1cb49ea84eb4f835e21595b",
+          "event_id": 2,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 3,
+    "external_tool_execution_count": 0
+  },
+  {
+    "case": "actor",
+    "withdrawal_seconds": 0.15,
+    "measured_B_seconds": 0.1530385410000008,
+    "fixture_poll_seconds": 2.0,
+    "ids": {
+      "old": "1b5bc5080e354251ba51cc4729ea4ace",
+      "legal": null,
+      "fresh": "36151944a5b54a1ab6ed61794196832f"
+    },
+    "A": {
+      "1b5bc5080e354251ba51cc4729ea4ace": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "1b5bc5080e354251ba51cc4729ea4ace": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "1b5bc5080e354251ba51cc4729ea4ace": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "1b5bc5080e354251ba51cc4729ea4ace": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_final": {
+      "1b5bc5080e354251ba51cc4729ea4ace": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "36151944a5b54a1ab6ed61794196832f": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "server_before_new": {
+      "events": 0,
+      "receipts": []
+    },
+    "server_final": {
+      "events": 1,
+      "receipts": [
+        [
+          "36151944a5b54a1ab6ed61794196832f",
+          1
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "1b5bc5080e354251ba51cc4729ea4ace",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "36151944a5b54a1ab6ed61794196832f",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "36151944a5b54a1ab6ed61794196832f",
+          "event_id": 1,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 2,
+    "external_tool_execution_count": 0
+  },
+  {
+    "case": "actor",
+    "withdrawal_seconds": 1.3,
+    "measured_B_seconds": 1.3029817429999753,
+    "fixture_poll_seconds": 2.0,
+    "ids": {
+      "old": "34ec1891677940ee8a867f0183ee09ca",
+      "legal": null,
+      "fresh": "550a4ce624084f8c982e1c6a1d3176ca"
+    },
+    "A": {
+      "34ec1891677940ee8a867f0183ee09ca": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "34ec1891677940ee8a867f0183ee09ca": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "34ec1891677940ee8a867f0183ee09ca": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "34ec1891677940ee8a867f0183ee09ca": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      }
+    },
+    "C_final": {
+      "34ec1891677940ee8a867f0183ee09ca": {
+        "state": "review",
+        "reason": "authorization_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "550a4ce624084f8c982e1c6a1d3176ca": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "server_before_new": {
+      "events": 0,
+      "receipts": []
+    },
+    "server_final": {
+      "events": 1,
+      "receipts": [
+        [
+          "550a4ce624084f8c982e1c6a1d3176ca",
+          1
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "34ec1891677940ee8a867f0183ee09ca",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "550a4ce624084f8c982e1c6a1d3176ca",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "550a4ce624084f8c982e1c6a1d3176ca",
+          "event_id": 1,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 2,
+    "external_tool_execution_count": 0
+  },
+  {
+    "case": "tool",
+    "withdrawal_seconds": 0.15,
+    "measured_B_seconds": 0.15193637900000567,
+    "fixture_poll_seconds": 2.0,
+    "ids": {
+      "old": "4d28ebfbe99b4957af21fb40c1063ff7",
+      "legal": "988a6a8c501a42cbb7528ca6287d247e",
+      "fresh": "dbf03a1a302e41e79b3dfa4b3249bcb6"
+    },
+    "A": {
+      "4d28ebfbe99b4957af21fb40c1063ff7": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 223,
+        "event_id": null
+      },
+      "988a6a8c501a42cbb7528ca6287d247e": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "B_after_activation": {
+      "4d28ebfbe99b4957af21fb40c1063ff7": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "988a6a8c501a42cbb7528ca6287d247e": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "B_at_close": {
+      "4d28ebfbe99b4957af21fb40c1063ff7": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "988a6a8c501a42cbb7528ca6287d247e": {
+        "state": "pending",
+        "reason": "transport_error",
+        "attempts": 1,
+        "byte_count": 220,
+        "event_id": null
+      }
+    },
+    "C_before_new": {
+      "4d28ebfbe99b4957af21fb40c1063ff7": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "988a6a8c501a42cbb7528ca6287d247e": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 2,
+        "byte_count": 0,
+        "event_id": 1
+      }
+    },
+    "C_final": {
+      "4d28ebfbe99b4957af21fb40c1063ff7": {
+        "state": "review",
+        "reason": "privacy_denied",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": null
+      },
+      "988a6a8c501a42cbb7528ca6287d247e": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 2,
+        "byte_count": 0,
+        "event_id": 1
+      },
+      "dbf03a1a302e41e79b3dfa4b3249bcb6": {
+        "state": "confirmed",
+        "reason": "",
+        "attempts": 1,
+        "byte_count": 0,
+        "event_id": 2
+      }
+    },
+    "server_before_new": {
+      "events": 1,
+      "receipts": [
+        [
+          "988a6a8c501a42cbb7528ca6287d247e",
+          1
+        ]
+      ]
+    },
+    "server_final": {
+      "events": 2,
+      "receipts": [
+        [
+          "988a6a8c501a42cbb7528ca6287d247e",
+          1
+        ],
+        [
+          "dbf03a1a302e41e79b3dfa4b3249bcb6",
+          2
+        ]
+      ]
+    },
+    "A_HTTP_calls": [
+      {
+        "receipt_id": "4d28ebfbe99b4957af21fb40c1063ff7",
+        "tool": "sample",
+        "error": "MemoryBridgeError"
+      },
+      {
+        "receipt_id": "988a6a8c501a42cbb7528ca6287d247e",
+        "tool": "status",
+        "error": "MemoryBridgeError"
+      }
+    ],
+    "B_HTTP_calls": [],
+    "C_HTTP_calls": [
+      {
+        "receipt_id": "988a6a8c501a42cbb7528ca6287d247e",
+        "tool": "status",
+        "ack": {
+          "ok": true,
+          "receipt_id": "988a6a8c501a42cbb7528ca6287d247e",
+          "event_id": 1,
+          "duplicate": false
+        }
+      },
+      {
+        "receipt_id": "dbf03a1a302e41e79b3dfa4b3249bcb6",
+        "tool": "sample",
+        "ack": {
+          "ok": true,
+          "receipt_id": "dbf03a1a302e41e79b3dfa4b3249bcb6",
+          "event_id": 2,
+          "duplicate": false
+        }
+      }
+    ],
+    "callback_count": 3,
+    "external_tool_execution_count": 0
+  }
+]

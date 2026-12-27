@@ -1,0 +1,103 @@
+"""Independent black-box activation matrix frozen against PR31 39e39f4.
+
+Synthetic identifiers only, no worker/network call needed: _open_outbox is the
+real RemoteMemory activation path. No timing sleeps; snapshots taken immediately
+before/after successful activation, across pending/backoff/sending/review.
+"""
+import pathlib, os, sqlite3, sys
+import pytest
+
+ROOT = pathlib.Path(os.environ['CHECKOUT']).resolve()
+sys.path.insert(0, str(ROOT))
+from remote_memory import RemoteMemory
+from durable_outbox import OutboxError
+
+BASE = dict(endpoint='http://127.0.0.1:1', platform_id='fixture',
+    platform_ids=['fixture','webchat'], sender_id='owner',
+    sender_ids=['owner','astrbot'], tool_receipts_enabled=True,
+    durable_outbox_enabled=True, durable_outbox_allowed_tools=['sample','ordinary'])
+ALIAS = dict(sender_id='owner', platform_id='webchat', session_id='session', source_actor='astrbot')
+OWNER = dict(sender_id='owner', platform_id='fixture', session_id='session')
+REVOKED = 'a'*32
+LEGAL = 'b'*32
+NEW = 'c'*32
+
+def activate(path, config):
+    return RemoteMemory(config, outbox_path=path)._open_outbox()
+
+def body(key, tool='sample'):
+    return dict(receipt_id=key, name=tool, arguments='fixture', output='synthetic benign example')
+
+def rows(q):
+    # peek is a persisted read-only view, does not move expired leases etc.
+    return {r['receipt_id']: r for r in q.peek()}
+
+def raw(q,key):
+    with sqlite3.connect(q.path) as db:
+        return db.execute('select identity_json,payload_json,token,lease_until,byte_count from outbox_records where receipt_id=?',(key,)).fetchone()
+
+def set_state(q,state):
+    q.enqueue(ALIAS, body(REVOKED))
+    if state=='pending': return None
+    lease=q.claim()
+    assert lease and lease.receipt_id==REVOKED
+    if state=='delayed':
+        assert q.retry(lease,'transport_error')
+        row=rows(q)[REVOKED]
+        assert row['available_at']>row['updated_at'] and row['attempts']==1
+    elif state=='review': assert q.review(lease,'invalid_ack')
+    return lease
+
+@pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+@pytest.mark.parametrize('cut',['alias','platform','tool'])
+def test_activation_revalidates_all_states(tmp_path,monkeypatch,state,cut):
+    monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+    path=tmp_path/'queue'/'outbox.sqlite'
+    a=activate(path,BASE)
+    old=set_state(a,state)
+    a.enqueue(OWNER,body(LEGAL,'ordinary'))
+    before=rows(a)
+    legal_raw=raw(a,LEGAL)
+    assert before[REVOKED]['byte_count']>0 and before[LEGAL]['byte_count']>0
+    change={'alias':dict(sender_ids=['owner']), 'platform':dict(platform_ids=['fixture']),
+            'tool':dict(durable_outbox_allowed_tools=['ordinary'])}[cut]
+    b=activate(path,{**BASE,**change})
+    after=rows(b)
+    # Immediately after B activation, BEFORE any worker or reconsider touch.
+    assert after[REVOKED]['state']=='review'
+    assert after[REVOKED]['byte_count']==0
+    assert raw(b,REVOKED)==(None,None,None,None,0)
+    assert after[REVOKED]['attempts']==before[REVOKED]['attempts']
+    assert raw(b,LEGAL)==legal_raw
+    assert after[LEGAL]==before[LEGAL]
+    assert not b.reconsider(REVOKED)
+    if old is not None:
+        # Existing handle fenced; new handle must reject revoked in-flight
+        # result and cannot clear/replace legitimate backlog.
+        with pytest.raises(OutboxError): a.confirm(old,1,False)
+        assert not b.confirm(old,1,False)
+    # Restore the grant using a never-seen config fingerprint, preserving
+    # retired-config protection (simultaneously add unrelated actor).
+    c=activate(path,{**BASE,'sender_ids':['owner','astrbot','extra']})
+    assert raw(c,REVOKED)==(None,None,None,None,0)
+    assert not c.reconsider(REVOKED)
+    legal_lease=c.claim(); assert legal_lease.receipt_id==LEGAL
+    assert c.confirm(legal_lease,2,False)
+    assert c.claim() is None
+    c.enqueue(ALIAS,body(NEW)); new=c.claim()
+    assert new.receipt_id==NEW; assert c.confirm(new,3,False)
+
+@pytest.mark.parametrize('state',['pending','delayed','sending','review'])
+def test_capacity_only_keeps_payload_and_progress(tmp_path,monkeypatch,state):
+    monkeypatch.setenv('CYRENE_ASTRBOT_BRIDGE_TOKEN','b'*48)
+    path=tmp_path/'queue'/'outbox.sqlite'
+    a=activate(path,BASE)
+    old=set_state(a,state)
+    before=rows(a)[REVOKED]
+    original=raw(a,REVOKED)
+    b=activate(path,{**BASE,'durable_outbox_max_records':10,'durable_outbox_max_bytes':10})
+    after=rows(b)[REVOKED]
+    assert after==before and raw(b,REVOKED)==original
+    if old is not None:
+        with pytest.raises(OutboxError): a.check(old)
+    if state=='review': assert b.reconsider(REVOKED)
