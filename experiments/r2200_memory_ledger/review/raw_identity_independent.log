@@ -1,3 +1,0 @@
-matched: claimed raw=1, presented raw=1, accepted=True, marked=[1], state=committed
-wrong_other_owner: claimed raw=1, presented raw=3, accepted=False, marked=[], state=pending
-wrong_same_owner: claimed raw=1, presented raw=2, accepted=True, marked=[2], state=committed
