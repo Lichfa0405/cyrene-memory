@@ -75,6 +75,10 @@ def _citations(items, sources, seen):
         ref = _text(item["ref"], 25)
         quote = _text(item["quote"], 500)
         _require(ref in sources and ref not in seen and quote in sources[ref]["text"])
+        # A partial quote can itself match a credential label even when the
+        # complete already-filtered source does not. Never let archival
+        # sanitization silently change a validated quotation or claim ID.
+        _require(sanitize_text(quote) == quote)
         seen.add(ref)
         citations.append({"ref": ref, "quote": quote})
     return sorted(citations, key=lambda item: item["ref"])

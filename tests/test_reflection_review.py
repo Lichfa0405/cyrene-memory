@@ -1,6 +1,8 @@
 """Offline review cases. Model messages are untrusted; no real providers."""
 import asyncio
 import json
+import sqlite3
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import pytest
@@ -157,3 +159,42 @@ def test_model_cannot_self_attest():
 def test_ambiguous_or_negative_text_not_treated_as_a_bare_choice(source):
     row = event(1, source)
     assert check([row], claim("用户选择" + source, row))["review_status"] == "hold"
+
+
+def test_partial_quote_redaction_rejected_before_memory_receipt(tmp_path):
+    from storage import CyreneStorage
+    from reflection_authority import ReflectionAuthority
+
+    path = tmp_path / "cyrene_memory.db"
+    store = CyreneStorage(str(path))
+    with patch("storage.time.time", return_value=5):
+        assert store.append_chat_turn(OWNER, "synthetic", "prefixpassword=fixturevalue")[0] == 1
+    authority = ReflectionAuthority(path)
+    authority.initialize_mode(OWNER, "thinker_review")
+    before = durable_facts(path)
+
+    class Partial(Model):
+        async def complete(self, messages, **kw):
+            self.events.append(messages)
+            return message(claim("interpretation", event(1, "prefixpassword=fixturevalue"),
+                                 kind="hypothesis", quote="password=fixturevalue"))
+
+    async def run():
+        app = app_for(tmp_path, config(), {"stub": Partial([])})
+        try:
+            store = app.scheduler.store
+            payload = reflection.prepare(app, "sample")[0]
+            store.submit_reflection(payload)
+            task = store.claim("tester")
+            await app.execute_job(task, store, asyncio.Event())
+            record = app.archive.read(task["run_id"])
+            assert len(app.model.events) == 1
+            assert record["status"] == "failed" and "reflection" not in record
+            assert "fixturevalue" not in str(record)
+            assert authority.lookup_receipt(OWNER, payload["request_id"]) is None
+        finally:
+            await app.close()
+    asyncio.run(run())
+    assert durable_facts(path) == before
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT state FROM reflection_source_items WHERE raw_id=1").fetchone() == ("hold",)

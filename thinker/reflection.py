@@ -87,6 +87,12 @@ def result(worker, message, rows):
     evidence = [{"ref": row["ref"], "quote": row["text"], "role": row["role"],
                  "kind": "event", "evidence_type": "raw_record",
                  "created_at": row["created_at"], "version": worker._digest(row)} for row in rows]
-    return {"reflection": proposal, "conclusion_type": "model_inference",
-            "conclusion": "仅供复核，未写入记忆", "reason": parsed["reason"],
-            "sources": [r for r in evidence if r["ref"] in cited], "evidence": evidence}
+    answer = {"reflection": proposal, "conclusion_type": "model_inference",
+              "conclusion": "仅供复核，未写入记忆", "reason": parsed["reason"],
+              "sources": [r for r in evidence if r["ref"] in cited], "evidence": evidence}
+    # This exact answer will be passed to Memory's candidate receipt and then
+    # written through the archive privacy filter. Fail closed BEFORE issuing a
+    # receipt if any field would change on that path.
+    if sanitize_payload(answer) != answer:
+        raise ValueError("invalid reflection archive payload")
+    return answer

@@ -101,3 +101,18 @@ def test_bad_sources(rows):
         messages(rows)
     with pytest.raises(ValueError):
         parse(reply(), rows)
+
+
+@pytest.mark.parametrize("group", ["support", "counter"])
+def test_credential_substring_cannot_be_silently_redacted(group):
+    row = {"ref": "event:4", "text": "prefixpassword=fixturevalue", "role": "user", "created_at": 4}
+    c = dict(CLAIM, **{group: [{"ref": row["ref"], "quote": "password=fixturevalue"}]})
+    with pytest.raises(ValueError) as exc:
+        parse(reply(claims=[c]), ROWS + [row])
+    assert "fixturevalue" not in str(exc.value)
+
+
+def test_safe_literal_and_redacted_placeholder_remain_valid():
+    row = {"ref": "event:4", "text": "password=[REDACTED]", "role": "user", "created_at": 4}
+    c = dict(CLAIM, support=[{"ref": row["ref"], "quote": row["text"]}], counter=[])
+    assert parse(reply(claims=[c]), ROWS + [row])["claims"][0]["support"] == c["support"]
