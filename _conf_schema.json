@@ -8,6 +8,11 @@
         "default": false,
         "description": "默认关闭＝本地模式，自动创建本地记忆库，无需额外部署；开启后记忆读写全部转给独立程序，本插件不再打开本地 SQLite。配置指引见 README「本地模式与数据库位置」"
       },
+      "tool_receipts_enabled": {
+        "type": "bool",
+        "default": false,
+        "description": "实验性工具记录回执。须先升级独立服务。最多暂存 32 条，进程重启会丢弃未确认项。仅补送记录，绝不重新执行工具。"
+      },
       "endpoint": {
         "type": "string",
         "default": "http://127.0.0.1:8765",
