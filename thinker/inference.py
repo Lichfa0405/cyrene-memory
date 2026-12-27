@@ -43,7 +43,7 @@ def validate_prompt(value):
     return value.strip()
 
 
-async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_stop=None, start_index=0, before_dispatch=None):
+async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_stop=None, start_index=0, before_dispatch=None, dispatch_blocked=None):
     # Probe only the selected primary. Never send evidence to an implicit backup.
     for index in range(start_index, len(clients)):
         alias, model = clients[index]
@@ -61,7 +61,8 @@ async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_s
             import asyncio
             if not await asyncio.to_thread(before_dispatch, alias):
                 raise RuntimeError("job dispatch denied")
-            if time.monotonic() >= deadline or (should_stop is not None and should_stop()):
+            if (time.monotonic() >= deadline or (should_stop is not None and should_stop())
+                    or (dispatch_blocked is not None and dispatch_blocked())):
                 raise TimeoutError("model dispatch stopped")
         attempts.append(current)
         try:

@@ -291,6 +291,21 @@ class JobStore:
             return db.execute("UPDATE thinker_job_attempts SET may_dispatch=may_dispatch+1 WHERE token=?",
                               (token,)).rowcount==1
 
+    def dispatch_deadline(self, job_id, token):
+        """Fresh post-marker snapshot, including cancellations by a peer.
+
+        No new dispatch marker and no transaction held over network I/O.
+        """
+        with self.archive.connect() as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            row = self._attempt(db, job_id, token)
+            if (not self._valid(row, self.clock()) or row["cancel_requested"]
+                    or not row["may_dispatch"]
+                    or self._archive_status(db, row["run_id"]) not in ("accepted", "running")):
+                return None
+            return row["lease_until"]
+
     def finish(self,job_id,token,status,**details):
         if status not in _JOB_END:
             raise ValueError("invalid final job status")

@@ -76,6 +76,7 @@ class Thinker:
                         Archive(directory, owner))
         self.scheduler = None
         self.before_dispatch = before_dispatch
+        self.dispatch_blocked = None
         self.source = directory / "cyrene_memory.db"
         self.guard = asyncio.Lock()
         self.active = None
@@ -153,9 +154,17 @@ class Thinker:
         bound = store.bound_archive(key, token)
         payload = claim["payload"]
 
+        # A committed marker records a possible charge, not lasting permission.
+        # Recheck after each marker (including fallback), off the event loop.
+        lease_until = None
+
         def dispatch_marker(_alias):
+            nonlocal lease_until
             try:
-                return store.may_dispatch(key, token)
+                if not store.may_dispatch(key, token):
+                    return False
+                lease_until = store.dispatch_deadline(key, token)
+                return True
             except Exception:
                 raise JobStoreUnavailable("作业派发记录不可用") from None
 
@@ -183,6 +192,18 @@ class Thinker:
                          deepcopy(self.scopes), current["timeout"], deepcopy(self.rates),
                          current["prompt"], deepcopy(current["budget"]),
                          archive=bound, before_dispatch=dispatch_marker)
+        def dispatch_blocked():
+            # Called on the event loop immediately before transport. A poll
+            # that cannot confirm ownership must not authorize a new send.
+            scheduler = self.scheduler
+            if (lease_until is None or store.clock() >= lease_until
+                    or (scheduler is not None and (scheduler.closed
+                        or not scheduler.healthy or scheduler.error))):
+                cancelled.set()
+                return True
+            return False
+
+        worker.dispatch_blocked = dispatch_blocked
         worker.job_id = run_id
         worker.job_started = time.monotonic()
         worker.cancel_signal = cancelled
@@ -489,6 +510,7 @@ class Thinker:
                 message, live = await operation(inference.invoke(
                     self.clients, self.rates, payload, attempts, probe, deadline,
                     should_stop=stopped, start_index=start_index, before_dispatch=self.before_dispatch,
+                    dispatch_blocked=self.dispatch_blocked,
                 ))
                 if not live:
                     return
