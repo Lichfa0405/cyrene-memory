@@ -188,3 +188,51 @@ def test_actual_response_hook_uses_only_configured_and_persisted_legacy(tmp_path
     assert flags(runner) == [expected_calls, expected_calls]
     if persisted:
         assert auth.get_mode(OWNER)[0] == persisted
+
+
+@pytest.mark.parametrize("alias,canonical", [
+    ("environment", "environment"), (" ENVIRONMENT ", "environment"), ("env", "environment"),
+    ("preference", "preference"), (" PREF ", "preference"), ("preference/quality", "preference"),
+    ("identity", "identity"), ("IDENT", "identity"),
+    ("relationship", "relationship"), ("ReLaT", "relationship"),
+])
+def test_legacy_category_aliases_commit_canonical_only(tmp_path, alias, canonical):
+    result = json.dumps({
+        "l0": [{"category": alias, "key": "synthetic_key", "value": "synthetic value"}],
+        "l2": [],
+    })
+    runner, claim, calls = make_run(tmp_path, result)
+    run(runner, claim)
+    assert len(calls) == 1
+    assert flags(runner) == [1, 1]
+    with runner.storage._conn() as conn:
+        assert list(tuple(row) for row in conn.execute("SELECT category,key,value FROM l0_profile")) == [
+            (canonical, "synthetic_key", "synthetic value"),
+        ]
+    receipt = runner.reflection_authority.lookup_receipt(OWNER, "demo")
+    assert receipt and receipt["effects"][0]["kind"] == "l0_upsert"
+
+
+@pytest.mark.parametrize("category", [
+    "unrelated", "confidential", "envelope", "prefabricated", "unidentified",
+    "preference/identity", "environment/preference/identity", "taboo", "unknown",
+    "not preference", "preference_other", "preferences?",
+    "", 7, None, ["preference"],
+])
+def test_legacy_category_rejection_atomic_no_effects_or_consumption(tmp_path, category):
+    # A valid L0 prefix and L2 suffix ensure invalid category aborts *all* effects.
+    result = json.dumps({
+        "l0": [
+            {"category": "preference", "key": "valid_prefix", "value": "synthetic value"},
+            {"category": category, "key": "invalid_category", "value": "synthetic value"},
+        ],
+        "l2": [{"content": "synthetic experience", "importance": 0.7, "sentiment": "neutral"}],
+    })
+    runner, claim, calls = make_run(tmp_path, result)
+    run(runner, claim)
+    assert len(calls) == 1
+    assert state(runner)[:3] == (0, 0, 0)
+    assert flags(runner) == [0, 0]
+    assert runner.reflection_authority.lookup_receipt(OWNER, "demo") is None
+    run(runner, claim)
+    assert len(calls) == 1
