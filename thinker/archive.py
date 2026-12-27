@@ -15,7 +15,7 @@ _TERMINAL = {"completed", "insufficient", "failed", "timed_out", "interrupted", 
 
 
 class Archive:
-    def __init__(self, directory, owner):
+    def __init__(self, directory, owner, *, jobs_enabled=False, persistent=False):
         self.owner = owner
         self.path = directory / "thinker.db"
         try:
@@ -26,8 +26,11 @@ class Archive:
             os.close(fd)
         self.identity = self._check()
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            if existing and existing != [("thinker_runs",)]:
+            names = {row[0] for row in existing}
+            allowed = {"thinker_runs", "thinker_jobs", "thinker_job_attempts"}
+            if names - allowed or (names & (allowed - {"thinker_runs"}) and names != allowed):
                 raise ValueError("非思考档案库")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS thinker_runs(
@@ -42,10 +45,15 @@ class Archive:
             # including after a process dies during synthesis. Keep the last
             # durable retrieval stop reason/evidence and never claim a fresh
             # evaluation of transient in-flight work after restart.
-            db.execute("""UPDATE thinker_runs SET status='interrupted',
-                              details=json_patch(details,?)
-                          WHERE owner=? AND status IN ('running','accepted')""",
-                       (json.dumps({"final_answer_status": "interrupted"}), owner))
+            # Scheduled attempts have their own explicit lease recovery. Never
+            # interrupt them merely because another Archive instance opened.
+            exclusion = (" AND NOT EXISTS (SELECT 1 FROM thinker_job_attempts a"
+                         " WHERE a.run_id=thinker_runs.run_id)" if "thinker_job_attempts" in names else "")
+            if not (jobs_enabled or persistent):
+                db.execute("""UPDATE thinker_runs SET status='interrupted',
+                                  details=json_patch(details,?)
+                              WHERE owner=? AND status IN ('running','accepted')""" + exclusion,
+                           (json.dumps({"final_answer_status": "interrupted"}), owner))
 
     def _check(self):
         info = self.path.lstat()
@@ -53,7 +61,20 @@ class Archive:
             raise ValueError("档案必须是独立普通文件")
         for suffix in ("-journal", "-wal", "-shm"):
             side = self.path.with_name(self.path.name + suffix)
-            if side.is_symlink() or (side.exists() and side.stat().st_nlink != 1):
+            try:
+                side_info = side.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(side_info.st_mode) and side_info.st_nlink == 0:
+                # SQLite can unlink a rollback journal during lstat: the
+                # lookup found its inode, but the link count is already zero.
+                # Recheck the sidecar path once, never trust that stale inode.
+                # A replacement must still pass the original strict checks.
+                try:
+                    side_info = side.lstat()
+                except FileNotFoundError:
+                    continue
+            if not stat.S_ISREG(side_info.st_mode) or side_info.st_nlink != 1:
                 raise ValueError("档案辅助文件无效")
         return info.st_dev, info.st_ino
 
@@ -83,6 +104,12 @@ class Archive:
                         or json.loads(row[4]).get("prompt_hash", "") != fingerprint):
                     raise ValueError("请求编号已被其他参数使用")
                 return {"run_id": row[0], "status": row[1]}, False
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thinker_jobs'").fetchone():
+                if db.execute("SELECT 1 FROM thinker_jobs WHERE owner=? AND request_id=?",
+                              (self.owner, request_id)).fetchone():
+                    raise ValueError("request_id belongs to a background job")
+                if db.execute("SELECT 1 FROM thinker_jobs WHERE status IN ('running','cancelling')").fetchone():
+                    raise ValueError("background job already executing")
             if busy:
                 raise ValueError("已有思考在执行，请稍后再试")
             run_id = uuid4().hex
@@ -113,8 +140,13 @@ class Archive:
             details["final_refs"] = [row["ref"] for row in details["sources"]]
         safe_details = sanitize_payload(details)
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            exclusion = ""
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thinker_job_attempts'").fetchone():
+                exclusion = (" AND NOT EXISTS (SELECT 1 FROM thinker_job_attempts a"
+                             " WHERE a.run_id=thinker_runs.run_id)")
             return db.execute("""UPDATE thinker_runs SET status=?,details=json_patch(details,?)
-                WHERE owner=? AND run_id=? AND status IN ('accepted','running')""",
+                WHERE owner=? AND run_id=? AND status IN ('accepted','running')""" + exclusion,
                 (status, json.dumps(safe_details, ensure_ascii=False), self.owner, run_id)
             ).rowcount == 1
 

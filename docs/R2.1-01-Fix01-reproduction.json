@@ -1,0 +1,90 @@
+{
+  "baseline": "38e4b90c36932ea29004764e186b9d45f2f70413",
+  "original_failure": {
+    "file": "tests/test_r2101_blind.py",
+    "line": 196,
+    "assertion": "assert m.calls == [\"Exhibit A\", \"Exhibit B\"]",
+    "claims": [
+      "Exhibit A",
+      "Exhibit B"
+    ],
+    "arrivals": [
+      "Exhibit B",
+      "Exhibit A"
+    ],
+    "completions_after_cleanup": [
+      "Exhibit A",
+      "Exhibit B"
+    ]
+  },
+  "independent_observation": {
+    "first_batch": {
+      "database_attempts": [
+        [
+          "case-A",
+          1
+        ],
+        [
+          "case-B",
+          1
+        ]
+      ],
+      "claims": [
+        "Exhibit A",
+        "Exhibit B"
+      ],
+      "arrivals": [
+        "Exhibit B",
+        "Exhibit A"
+      ],
+      "states": [
+        "running",
+        "running",
+        "queued",
+        "queued"
+      ],
+      "active": 2,
+      "peak": 2
+    },
+    "final_database_rows": [
+      [
+        "case-A",
+        1,
+        1,
+        "completed"
+      ],
+      [
+        "case-B",
+        1,
+        1,
+        "completed"
+      ],
+      [
+        "case-C",
+        1,
+        1,
+        "completed"
+      ],
+      [
+        "case-D",
+        1,
+        1,
+        "completed"
+      ]
+    ],
+    "final_arrivals": [
+      "Exhibit B",
+      "Exhibit A",
+      "Exhibit C",
+      "Exhibit D"
+    ],
+    "final_model_completions": [
+      "Exhibit B",
+      "Exhibit C",
+      "Exhibit D",
+      "Exhibit A"
+    ],
+    "peak": 2
+  },
+  "paid_api_calls": 0
+}

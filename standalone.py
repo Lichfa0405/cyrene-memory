@@ -270,6 +270,7 @@ async def _serve(args, settings):
         pass
     chat = LocalChat(args.data_dir, settings)
     try:
+        chat.start()
         with LocalHTTPServer(args.port, chat) as server:
             print(f"打开 {server.origin}/#{server.token}", file=banner_out, flush=True)
             try:

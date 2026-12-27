@@ -43,7 +43,7 @@ def validate_prompt(value):
     return value.strip()
 
 
-async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_stop=None, start_index=0):
+async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_stop=None, start_index=0, before_dispatch=None):
     # Probe only the selected primary. Never send evidence to an implicit backup.
     for index in range(start_index, len(clients)):
         alias, model = clients[index]
@@ -55,6 +55,14 @@ async def invoke(clients, rates, payload, attempts, probe, deadline, *, should_s
             current["missing_key"] = True
             attempts.append(current)
             raise ValueError("missing key")
+        if before_dispatch is not None:
+            # Commit the may-send marker *before* every transport invocation,
+            # including fallback. Failed lease/cancel/DB fencing never sends.
+            import asyncio
+            if not await asyncio.to_thread(before_dispatch, alias):
+                raise RuntimeError("job dispatch denied")
+            if time.monotonic() >= deadline or (should_stop is not None and should_stop()):
+                raise TimeoutError("model dispatch stopped")
         attempts.append(current)
         try:
             message = await model.complete(payload, tools=None, use_system_prompt=False)

@@ -1,0 +1,32 @@
+{
+  "revision": "33b15dd0502f112bea99a60c22a7aa5cd3277a88",
+  "sqlite_version": "3.55.0",
+  "method": "actual SQLite COMMIT + fstat of held unlinked journal inode; controlled lstat boundary",
+  "evidence": {
+    "journal_path_before_commit": {
+      "regular": true,
+      "nlink": 1,
+      "device": 39,
+      "inode": 830
+    },
+    "held_before_commit": {
+      "regular": true,
+      "nlink": 1,
+      "device": 39,
+      "inode": 830
+    },
+    "held_after_commit": {
+      "regular": true,
+      "nlink": 0,
+      "device": 39,
+      "inode": 830
+    },
+    "journal_exists_after_commit": false,
+    "error_type": "ValueError",
+    "error": "档案辅助文件无效",
+    "outcome": "reject",
+    "committed_row_preserved": true,
+    "main_archive_identity_preserved": true
+  },
+  "paid_api_calls": 0
+}

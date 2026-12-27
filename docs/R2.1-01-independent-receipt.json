@@ -1,0 +1,38 @@
+{
+  "baseline": "d9a472098f934b0b7d5fa708f180ec9cdfef4377",
+  "frozen_spec_commit": "1e16011420cb8d1687a3bea482ed443905613264",
+  "frozen_test_commit": "65148eb3a26703fbc57db07b3a06581a86c782eb",
+  "original_file_sha256": "8ac573632a7fdd9a9caf34f9e0f78a58cb555f48c70935883c923568923c3b2f",
+  "original_locked_candidate": "b881c506c84ce042e33b2c4f353c0ce2b6d4c1f3",
+  "original_baseline": {
+    "pass": 0,
+    "fail": 13,
+    "reason": "Feature absent"
+  },
+  "original_candidate": {
+    "pass": 12,
+    "fail": 1,
+    "reason": "J01/J15 uses invalid synthetic chat session; baseline rejects non-32-hex session before chat."
+  },
+  "fixture_correction_commit": "1ac1bf8d8e32935329ce17ee467991fdba7dd7e0",
+  "fixture_correction": "Only replace invalid session with 32 hex characters; zero assertion and product-code changes.",
+  "corrected_file_sha256": "45f5f027b4bcdcd88ca586ff277e30fdbaee3e6d93cb2e639ff561b8f7dc41d1",
+  "corrected_baseline": {
+    "pass": 0,
+    "fail": 13,
+    "reason": "Feature absent"
+  },
+  "corrected_candidate": {
+    "pass": 13,
+    "fail": 0,
+    "elapsed_seconds": 6.9
+  },
+  "real_sigkill": {
+    "calls_before_kill": 1,
+    "calls_after_restart_before_confirmation": 2,
+    "calls_after_confirmation": 3,
+    "duplicate_and_stale_confirmation_rejected": true
+  },
+  "paid_api_calls": 0,
+  "scope": "synthetic, no production or external model"
+}

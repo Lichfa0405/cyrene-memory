@@ -1,0 +1,264 @@
+{
+  "passed": true,
+  "checks": {
+    "idle_before_background": true,
+    "provider_received_background": true,
+    "background_held_through_measurements": true,
+    "background_completed": true,
+    "http_error_observed": true,
+    "timeout_provider_entered": true,
+    "timeout_observed": true,
+    "timeout_provider_released": true,
+    "timed_out_chat_drained": true,
+    "all_latency_samples_successful": true,
+    "actual_provider_calls": true
+  },
+  "samples_per_phase_per_endpoint": 3,
+  "requests": [
+    {
+      "phase": "idle",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 3.045
+    },
+    {
+      "phase": "idle",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 10.949
+    },
+    {
+      "phase": "idle",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 7.331
+    },
+    {
+      "phase": "idle",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 9.366
+    },
+    {
+      "phase": "idle",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 3.448
+    },
+    {
+      "phase": "idle",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 5.062
+    },
+    {
+      "phase": "setup",
+      "request": "job_submit",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 2.329
+    },
+    {
+      "phase": "background_held",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 2.964
+    },
+    {
+      "phase": "background_held",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 4.319
+    },
+    {
+      "phase": "background_held",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 3.659
+    },
+    {
+      "phase": "background_held",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 4.169
+    },
+    {
+      "phase": "background_held",
+      "request": "bridge_prepare",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 3.186
+    },
+    {
+      "phase": "background_held",
+      "request": "chat",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 4.146
+    },
+    {
+      "phase": "finish",
+      "request": "job_detail",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 7.968
+    },
+    {
+      "phase": "finish",
+      "request": "job_detail",
+      "http_status": 200,
+      "error_type": null,
+      "error_phase": null,
+      "error_detail": null,
+      "latency_ms": 6.732
+    },
+    {
+      "phase": "negative_control",
+      "request": "invalid_session",
+      "http_status": 400,
+      "error_type": "HTTPStatusError",
+      "error_phase": "http_status",
+      "error_detail": "会话编号无效，请尝试开启新会话。",
+      "latency_ms": 1.112
+    },
+    {
+      "phase": "negative_control",
+      "request": "held_chat",
+      "http_status": null,
+      "error_type": "TimeoutError",
+      "error_phase": "response_headers",
+      "error_detail": "timed out",
+      "latency_ms": 1001.465
+    }
+  ],
+  "latency_summary_ms": {
+    "idle": {
+      "chat": {
+        "samples": 3,
+        "successes": 3,
+        "failures": 0,
+        "median_ms": 9.366,
+        "max_ms": 10.949
+      },
+      "bridge_prepare": {
+        "samples": 3,
+        "successes": 3,
+        "failures": 0,
+        "median_ms": 3.448,
+        "max_ms": 7.331
+      }
+    },
+    "background_held": {
+      "chat": {
+        "samples": 3,
+        "successes": 3,
+        "failures": 0,
+        "median_ms": 4.169,
+        "max_ms": 4.319
+      },
+      "bridge_prepare": {
+        "samples": 3,
+        "successes": 3,
+        "failures": 0,
+        "median_ms": 3.186,
+        "max_ms": 3.659
+      }
+    }
+  },
+  "background_outcome": {
+    "status": "completed",
+    "error_code": null,
+    "error": "",
+    "http_status": 200
+  },
+  "local_model_requests": [
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.232
+    },
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.262
+    },
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.146
+    },
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.335
+    },
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.227
+    },
+    {
+      "kind": "ordinary_chat",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 0.365
+    },
+    {
+      "kind": "background",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 13.73
+    },
+    {
+      "kind": "timeout_control",
+      "http_status": 200,
+      "error_type": null,
+      "latency_ms": 999.915
+    }
+  ],
+  "paid_api_calls": 0,
+  "scope": "synthetic loopback only"
+}

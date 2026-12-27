@@ -1,0 +1,428 @@
+{
+  "sha": "775e54417138db73b74f13116fe5949543aab445",
+  "tree": "ec2ae7c63389798532375fbd89eb2f70ee5b2dc0",
+  "test_sha256": "5001b430e25f1732817b0e58a5e85e3c6b7958c00b29dc375123b51f2088c2d7",
+  "test_nodes": [
+    "tests/test_r2101_blind.py::test_J02_fifo_and_J18_idle",
+    "tests/test_r2101_blind.py::test_J04_concurrency[normal]",
+    "tests/test_r2101_blind.py::test_J04_concurrency[B-arrives-first]"
+  ],
+  "repetitions": 50,
+  "python": "3.12.16",
+  "pytest": "pytest 9.0.2",
+  "command": [
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "tests/test_r2101_blind.py",
+    "-k",
+    "J04 or J02_fifo"
+  ],
+  "iterations": [
+    {
+      "index": 1,
+      "exit_code": 0,
+      "elapsed_seconds": 0.971319,
+      "error": null,
+      "log": "001.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282"
+    },
+    {
+      "index": 2,
+      "exit_code": 0,
+      "elapsed_seconds": 0.905626,
+      "error": null,
+      "log": "002.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 3,
+      "exit_code": 0,
+      "elapsed_seconds": 0.893519,
+      "error": null,
+      "log": "003.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e"
+    },
+    {
+      "index": 4,
+      "exit_code": 0,
+      "elapsed_seconds": 0.95022,
+      "error": null,
+      "log": "004.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f"
+    },
+    {
+      "index": 5,
+      "exit_code": 0,
+      "elapsed_seconds": 0.936533,
+      "error": null,
+      "log": "005.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f"
+    },
+    {
+      "index": 6,
+      "exit_code": 0,
+      "elapsed_seconds": 0.956778,
+      "error": null,
+      "log": "006.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706"
+    },
+    {
+      "index": 7,
+      "exit_code": 0,
+      "elapsed_seconds": 0.857874,
+      "error": null,
+      "log": "007.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 8,
+      "exit_code": 0,
+      "elapsed_seconds": 0.937041,
+      "error": null,
+      "log": "008.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976"
+    },
+    {
+      "index": 9,
+      "exit_code": 0,
+      "elapsed_seconds": 0.970023,
+      "error": null,
+      "log": "009.log",
+      "log_sha256": "0fe30c5cb8b81ffaaf1c36bbccd74e7e88a35e4c8db6554b34d00334ac037cef"
+    },
+    {
+      "index": 10,
+      "exit_code": 0,
+      "elapsed_seconds": 1.026412,
+      "error": null,
+      "log": "010.log",
+      "log_sha256": "6c636f86de8db90cf281c8a6b646d1b09755cc47dba1be2560bfc003fa81f601"
+    },
+    {
+      "index": 11,
+      "exit_code": 0,
+      "elapsed_seconds": 0.951472,
+      "error": null,
+      "log": "011.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706"
+    },
+    {
+      "index": 12,
+      "exit_code": 0,
+      "elapsed_seconds": 0.909152,
+      "error": null,
+      "log": "012.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 13,
+      "exit_code": 0,
+      "elapsed_seconds": 0.99247,
+      "error": null,
+      "log": "013.log",
+      "log_sha256": "6c636f86de8db90cf281c8a6b646d1b09755cc47dba1be2560bfc003fa81f601"
+    },
+    {
+      "index": 14,
+      "exit_code": 0,
+      "elapsed_seconds": 0.929591,
+      "error": null,
+      "log": "014.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976"
+    },
+    {
+      "index": 15,
+      "exit_code": 0,
+      "elapsed_seconds": 0.944442,
+      "error": null,
+      "log": "015.log",
+      "log_sha256": "9c4010cef679dbb00dde25b473251513ca435f03dbcffc8785e7840542111282"
+    },
+    {
+      "index": 16,
+      "exit_code": 0,
+      "elapsed_seconds": 0.881603,
+      "error": null,
+      "log": "016.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 17,
+      "exit_code": 0,
+      "elapsed_seconds": 0.891762,
+      "error": null,
+      "log": "017.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e"
+    },
+    {
+      "index": 18,
+      "exit_code": 0,
+      "elapsed_seconds": 0.875463,
+      "error": null,
+      "log": "018.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 19,
+      "exit_code": 0,
+      "elapsed_seconds": 0.868738,
+      "error": null,
+      "log": "019.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 20,
+      "exit_code": 0,
+      "elapsed_seconds": 0.958338,
+      "error": null,
+      "log": "020.log",
+      "log_sha256": "6c636f86de8db90cf281c8a6b646d1b09755cc47dba1be2560bfc003fa81f601"
+    },
+    {
+      "index": 21,
+      "exit_code": 0,
+      "elapsed_seconds": 0.973047,
+      "error": null,
+      "log": "021.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706"
+    },
+    {
+      "index": 22,
+      "exit_code": 0,
+      "elapsed_seconds": 0.938857,
+      "error": null,
+      "log": "022.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f"
+    },
+    {
+      "index": 23,
+      "exit_code": 0,
+      "elapsed_seconds": 0.904049,
+      "error": null,
+      "log": "023.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 24,
+      "exit_code": 0,
+      "elapsed_seconds": 0.967367,
+      "error": null,
+      "log": "024.log",
+      "log_sha256": "3f91622ef95d5d759288d5eb0dc44cd89efb15085fb030f3539dc7fcf4877706"
+    },
+    {
+      "index": 25,
+      "exit_code": 0,
+      "elapsed_seconds": 0.918856,
+      "error": null,
+      "log": "025.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 26,
+      "exit_code": 0,
+      "elapsed_seconds": 0.949824,
+      "error": null,
+      "log": "026.log",
+      "log_sha256": "6c636f86de8db90cf281c8a6b646d1b09755cc47dba1be2560bfc003fa81f601"
+    },
+    {
+      "index": 27,
+      "exit_code": 0,
+      "elapsed_seconds": 0.943201,
+      "error": null,
+      "log": "027.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976"
+    },
+    {
+      "index": 28,
+      "exit_code": 0,
+      "elapsed_seconds": 0.896684,
+      "error": null,
+      "log": "028.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f"
+    },
+    {
+      "index": 29,
+      "exit_code": 0,
+      "elapsed_seconds": 0.914362,
+      "error": null,
+      "log": "029.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976"
+    },
+    {
+      "index": 30,
+      "exit_code": 0,
+      "elapsed_seconds": 0.910749,
+      "error": null,
+      "log": "030.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 31,
+      "exit_code": 0,
+      "elapsed_seconds": 0.909798,
+      "error": null,
+      "log": "031.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 32,
+      "exit_code": 0,
+      "elapsed_seconds": 0.877029,
+      "error": null,
+      "log": "032.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 33,
+      "exit_code": 0,
+      "elapsed_seconds": 0.93084,
+      "error": null,
+      "log": "033.log",
+      "log_sha256": "0542773a553564b9105966b8d0d157ba9bb11d70905927c1fab29cfe3a9b2976"
+    },
+    {
+      "index": 34,
+      "exit_code": 0,
+      "elapsed_seconds": 0.861304,
+      "error": null,
+      "log": "034.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 35,
+      "exit_code": 0,
+      "elapsed_seconds": 0.877338,
+      "error": null,
+      "log": "035.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 36,
+      "exit_code": 0,
+      "elapsed_seconds": 0.861499,
+      "error": null,
+      "log": "036.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 37,
+      "exit_code": 0,
+      "elapsed_seconds": 0.845318,
+      "error": null,
+      "log": "037.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 38,
+      "exit_code": 0,
+      "elapsed_seconds": 0.856733,
+      "error": null,
+      "log": "038.log",
+      "log_sha256": "e82e40fd7e0a398f78ae04c6bfc49e2c827b4a9cb565a71f5806ebeea3c75f13"
+    },
+    {
+      "index": 39,
+      "exit_code": 0,
+      "elapsed_seconds": 0.864374,
+      "error": null,
+      "log": "039.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 40,
+      "exit_code": 0,
+      "elapsed_seconds": 0.909863,
+      "error": null,
+      "log": "040.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e"
+    },
+    {
+      "index": 41,
+      "exit_code": 0,
+      "elapsed_seconds": 0.902122,
+      "error": null,
+      "log": "041.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 42,
+      "exit_code": 0,
+      "elapsed_seconds": 0.888054,
+      "error": null,
+      "log": "042.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e"
+    },
+    {
+      "index": 43,
+      "exit_code": 0,
+      "elapsed_seconds": 0.915224,
+      "error": null,
+      "log": "043.log",
+      "log_sha256": "d8fb83ee787599e1de7584adcdb82395058b9dd6d7f7eb8cb82e77ed0fc03a1f"
+    },
+    {
+      "index": 44,
+      "exit_code": 0,
+      "elapsed_seconds": 0.876172,
+      "error": null,
+      "log": "044.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 45,
+      "exit_code": 0,
+      "elapsed_seconds": 0.875868,
+      "error": null,
+      "log": "045.log",
+      "log_sha256": "6eaba7c4a064acfb76ea00048e13849936b20d917b0f15457da949036f358778"
+    },
+    {
+      "index": 46,
+      "exit_code": 0,
+      "elapsed_seconds": 0.836826,
+      "error": null,
+      "log": "046.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    },
+    {
+      "index": 47,
+      "exit_code": 0,
+      "elapsed_seconds": 0.825967,
+      "error": null,
+      "log": "047.log",
+      "log_sha256": "e82e40fd7e0a398f78ae04c6bfc49e2c827b4a9cb565a71f5806ebeea3c75f13"
+    },
+    {
+      "index": 48,
+      "exit_code": 0,
+      "elapsed_seconds": 0.893046,
+      "error": null,
+      "log": "048.log",
+      "log_sha256": "9863d326d779ad8e8cccb7910327991d23193d826a49501c6f9e1137b8c64c7e"
+    },
+    {
+      "index": 49,
+      "exit_code": 0,
+      "elapsed_seconds": 0.877777,
+      "error": null,
+      "log": "049.log",
+      "log_sha256": "2394a35130de9bce95a6ecab1e3e2bad04b6201f371ce0ebe3004dadcda39166"
+    },
+    {
+      "index": 50,
+      "exit_code": 0,
+      "elapsed_seconds": 0.852811,
+      "error": null,
+      "log": "050.log",
+      "log_sha256": "4b1b096f57cd5e5fe2dd434b0d0ee1977430f8c8fbe73edc1b6e7fd0820a43cc"
+    }
+  ],
+  "passed": 50,
+  "failed": 0,
+  "checkout_unchanged": true
+}
