@@ -102,7 +102,37 @@ def _decision(value, refs):
     return result
 
 
-def parse(message, rows, *, allow_query=True, available_links=None, decision_out=None):
+FOLLOWUP_INSTRUCTIONS = (
+    "仅在有已引用的证据支持且确需稍后核验的情况下，可在 final 顶层附加一个 followup 对象。"
+    "仅含 delay_seconds（60 至 2592000 的整数秒）、reason（1 至 300 字说明与证据的关联）"
+    "及 question（1 至 1000 字，限定当前授权范围内的核验问题）。"
+    "它仅是供用户审阅的建议，不是已排期任务。不得添加权限、工具、提示词或执行指令。"
+    "没有引用或无需跟进时请省略此字段。"
+)
+
+
+def _followup(value, refs):
+    """A bounded proposal only. No model-supplied grant or scheduling policy."""
+    if not refs:
+        raise ResponseError("invalid_reference")
+    if not isinstance(value, dict) or set(value) != {"delay_seconds", "reason", "question"}:
+        raise ResponseError("invalid_fields")
+    delay = value["delay_seconds"]
+    if type(delay) is not int or not 60 <= delay <= 2592000:
+        raise ResponseError("invalid_field_value")
+    proposal = {"delay_seconds": delay}
+    for key, limit in (("reason", 300), ("question", 1000)):
+        field = _text(value[key], limit=limit, required=True)
+        if len(field) > limit:
+            raise ResponseError("invalid_field_value")
+        if any(ref not in refs for ref in _REF.findall(field)):
+            raise ResponseError("invalid_reference")
+        proposal[key] = field
+    return proposal
+
+
+def parse(message, rows, *, allow_query=True, available_links=None, decision_out=None,
+          allow_followup=False):
     """Strict structured response; no SQL, paths, tool calls or self-evidence.
 
     A valid zero-citation response that declares uncertainty is not a failed
@@ -157,6 +187,8 @@ def parse(message, rows, *, allow_query=True, available_links=None, decision_out
 
     required = {"reason", "conclusion", "unknown", "refs"}
     optional = {"action", "conflicts", "advice", "hypotheses"} | _DECISION_FIELDS
+    if allow_followup is True:
+        optional.add("followup")
     if action != "final" or not required <= set(value) or set(value) - required - optional:
         raise ResponseError("invalid_fields")
     by_ref = {row["ref"]: row for row in rows}
@@ -176,6 +208,8 @@ def parse(message, rows, *, allow_query=True, available_links=None, decision_out
             raise ResponseError("invalid_field_value")
         answer[key] = [_text(item, limit=1000, required=True) for item in values]
     validate_inline_refs(answer, refs)
+    if "followup" in value:
+        answer["followup"] = _followup(value["followup"], refs)
     decision = _decision(value, refs)
     if not refs and not answer["unknown"]:
         raise ResponseError("insufficient_without_unknown")

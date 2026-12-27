@@ -1,4 +1,4 @@
-"""Manual jobs. Only the authenticated standalone dashboard calls this module."""
+"""Manual and scheduled thinking. Plans are managed on the authenticated local dashboard."""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +11,7 @@ import time
 from copy import copy, deepcopy
 
 from .archive import Archive
+from .response import FOLLOWUP_INSTRUCTIONS
 from . import evidence, inference, memory_access, retrieval
 from .privacy import sanitize_text, sanitize_payload
 
@@ -77,6 +78,8 @@ class Thinker:
         self.scheduler = None
         self.before_dispatch = before_dispatch
         self.dispatch_blocked = None
+        self.scheduled = False
+        self.allow_followup = False
         self.source = directory / "cyrene_memory.db"
         self.guard = asyncio.Lock()
         self.active = None
@@ -203,6 +206,12 @@ class Thinker:
                 return True
             return False
 
+        # Only the server-authored job source carries this capability.
+        # A client-supplied request ID or system prompt never enables it.
+        planner = getattr(self.scheduler, "planner", None)
+        worker.scheduled = claim.get("source") == "schedule"
+        worker.allow_followup = (worker.scheduled
+                                 and getattr(planner, "proposals_enabled", False) is True)
         worker.dispatch_blocked = dispatch_blocked
         worker.job_id = run_id
         worker.job_started = time.monotonic()
@@ -216,7 +225,7 @@ class Thinker:
             raise KeyError(name)
         if self.scheduler is not None:
             self.scheduler.start()
-            if name == "jobs" or name.startswith("job_"):
+            if name in ("jobs", "schedules", "schedule_create", "schedule_control") or name.startswith("job_"):
                 return await self.scheduler.request(method, name, params, data)
             if method == "POST" and name in ("submit", "probe"):
                 return await self.scheduler.legacy_submit(data, probe=(name == "probe"))
@@ -235,7 +244,7 @@ class Thinker:
                     return await self.scheduler.legacy_cancel(data["run_id"])
                 except KeyError:
                     pass
-        elif name == "job_status" and method == "GET":
+        elif name in ("job_status", "schedules") and method == "GET":
             return {"enabled": False}
         if method == "GET":
             if name == "status":
@@ -365,12 +374,15 @@ class Thinker:
         attempts = self.active_attempts
         probe = scope is None
         modern = not probe and not _legacy(scope)
+        if modern and self.allow_followup:
+            prompt = prompt + "\n" + FOLLOWUP_INSTRUCTIONS
         started = self.job_started or time.monotonic()
         deadline = started + self.timeout
         reader = retrieval.Retrieval(self.source, self.owner, scope, self.budget) if modern else None
         # A retrieval decision and its following synthesis share the original
         # per-job call and wall-clock limits. Fallback remains the existing
         # single switch within a logical invocation; never an extra round.
+        initial_digest = None
         logical_calls = 0
         call_limit = self.budget["max_rounds"] + 1 if modern else 1
         final_synthesis_entered = False
@@ -410,6 +422,8 @@ class Thinker:
                 if status != "running" and not details.get("retrieval_stop_reason"):
                     details["retrieval_stop_reason"] = fields.get("stop_reason") or status
             details.update(fields)
+            if initial_digest and attempts and status in ("completed", "insufficient"):
+                details["initial_evidence_digest"] = initial_digest
             try:
                 return await asyncio.to_thread(self.archive.transition, key, status, **sanitize_payload(details))
             except Exception:
@@ -477,6 +491,9 @@ class Thinker:
                     payload[0]["content"] = prompt + "\n" + payload[0]["content"]
                 # question, quotes and prompt were filtered before JSON encoding.
                 # Do not regex-filter serialized JSON (it may corrupt escapes).
+            if self.scheduled and not probe:
+                from .wake_evidence import wire_digest
+                initial_digest = wire_digest(self, payload)
             while True:
                 if stopped():
                     if not cancelled.is_set() and not self.closed:
@@ -534,7 +551,7 @@ class Thinker:
                     decision = {}
                     action, parsed = retrieval.parse(
                         message, reader.rows, allow_query=reader.can_query,
-                        decision_out=decision,
+                        decision_out=decision, allow_followup=self.allow_followup,
                     )
                     if decision:
                         decisions.append({"call": logical_calls, **decision})

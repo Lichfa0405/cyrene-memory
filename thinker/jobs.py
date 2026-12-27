@@ -38,7 +38,7 @@ def settings(raw):
         raise ValueError("后台作业未启用")
     defaults = {"concurrency": 1, "queue_limit": 32, "lease_seconds": 15,
                 "poll_seconds": 0.25}
-    if set(raw) - {"enabled", *defaults}:
+    if set(raw) - {"enabled", "plans", *defaults}:
         raise ValueError("后台作业配置无效")
     config = {key: raw.get(key, default) for key, default in defaults.items()}
     for key, low, high in (("concurrency", 1, 4), ("queue_limit", 1, 128)):
@@ -63,6 +63,7 @@ class Scheduler:
     """
 
     def __init__(self, thinker, config):
+        plans = config.get("plans", {}) if isinstance(config, dict) else {}
         config = settings(config)
         self.thinker = thinker
         self.concurrency = config["concurrency"]
@@ -77,6 +78,9 @@ class Scheduler:
         self.task = None
         self.active = {}
         self.wake = asyncio.Event()
+        from .plans import Planner
+        self.planner = Planner.configure(self, plans)
+        self.store.plans_enabled = self.planner is not None
 
     def start(self):
         """Starts autonomously in host loop; repeated calls do not spawn workers."""
@@ -87,6 +91,8 @@ class Scheduler:
         except RuntimeError:
             return
         self.task = loop.create_task(self._loop(), context=contextvars.Context())
+        if self.planner:
+            self.planner.start(loop)
 
     def _halt(self):
         if self.healthy:
@@ -260,6 +266,12 @@ class Scheduler:
         if self.closed:
             raise KeyError(name)
         self.start()
+        if name in ("schedules", "schedule_create", "schedule_control"):
+            if self.planner:
+                return await self.planner.request(method, name, data)
+            if method == "GET" and name == "schedules":
+                return {"enabled": False}
+            raise KeyError(name)
         if method == "GET":
             if name == "job_status":
                 counts = {}
@@ -411,6 +423,8 @@ class Scheduler:
     async def close(self):
         self.closed = True
         self.wake.set()
+        if self.planner:
+            await self.planner.close()
         # Do not claim anything after shutdown. Keep queued rows intact.
         if self.task is not None:
             await asyncio.gather(self.task, return_exceptions=True)
