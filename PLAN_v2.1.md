@@ -1,5 +1,7 @@
 # Cyrene Memory v2.1 规划
 
+> 这是历史规划。新任务见[开发导航](docs/repository-map.md)和 [Mind 任务池](https://github.com/Lichfa0405/cyrene-mind/tree/brief/index)。
+
 > 基于 2026-11-20 对 `cyrene memory建议.zip` 的评估，以及对现有代码的实测核查。
 > 写这份规划的目的不是照单执行，而是分清哪些是真问题、哪些是误读。
 
