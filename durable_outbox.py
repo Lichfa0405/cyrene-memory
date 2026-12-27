@@ -66,6 +66,9 @@ CREATE TABLE outbox_meta(
     config_hash TEXT NOT NULL,
     last_now REAL NOT NULL
 );
+CREATE TABLE outbox_retired_config(
+    config_hash TEXT PRIMARY KEY
+);
 CREATE TABLE outbox_records(
     receipt_id TEXT PRIMARY KEY,
     payload_hash TEXT NOT NULL,
@@ -87,7 +90,8 @@ CREATE TABLE outbox_records(
 );
 CREATE INDEX outbox_due ON outbox_records(state,available_at,created_at);
 """
-_OBJECTS = {"outbox_meta", "outbox_records", "outbox_due"}
+_OBJECTS = {"outbox_meta", "outbox_retired_config", "outbox_records", "outbox_due"}
+_MAX_RETIRED_CONFIGS = 128
 
 
 def _int_limit(value, low, high):
@@ -210,26 +214,37 @@ class DurableOutbox:
                     for statement in _SCHEMA.split(";"):
                         if statement.strip():
                             db.execute(statement)
-                    db.execute("INSERT INTO outbox_meta VALUES(1,1,?,?,0)", (self.binding_hash,self.config_hash))
+                    db.execute("INSERT INTO outbox_meta VALUES(1,2,?,?,0)", (self.binding_hash,self.config_hash))
                 elif objects != _OBJECTS:
                     raise OutboxError("invalid_database_schema")
             meta = db.execute(
                 "SELECT schema_version,binding_hash,config_hash,last_now FROM outbox_meta WHERE singleton=1"
             ).fetchone()
-            if not meta or meta["schema_version"] != 1:
+            if not meta or meta["schema_version"] != 2:
                 raise OutboxError("invalid_database_schema")
             if meta["binding_hash"] != self.binding_hash:
                 raise OutboxError("binding_mismatch")
             if meta["config_hash"] != self.config_hash:
                 if initialize and not readonly:
-                    # Explicit plugin configuration changes converge on one
-                    # recorded local policy; old live handles cannot claim or
-                    # settle against this changed policy. The original per-row
-                    # attempt limit and expiry still cap every retry.
+                    # Retire the previous policy atomically with activation of
+                    # a new one. Neither an old live handle nor a stale restart
+                    # may revive a policy already superseded on this queue.
+                    # Never evict the retired set: at its bound, stop instead.
+                    if db.execute("SELECT 1 FROM outbox_retired_config WHERE config_hash=?",
+                                  (self.config_hash,)).fetchone():
+                        raise OutboxError("configuration_retired")
+                    count = db.execute("SELECT count(*) FROM outbox_retired_config").fetchone()[0]
+                    if count >= _MAX_RETIRED_CONFIGS:
+                        raise OutboxError("policy_history_full")
+                    db.execute("INSERT INTO outbox_retired_config VALUES(?)",
+                               (meta["config_hash"],))
                     db.execute("UPDATE outbox_meta SET config_hash=? WHERE singleton=1",
                                (self.config_hash,))
                 else:
                     raise OutboxError("configuration_mismatch")
+            if db.execute("SELECT 1 FROM outbox_retired_config WHERE config_hash=?",
+                          (self.config_hash,)).fetchone():
+                raise OutboxError("invalid_database_schema")
             yield db
             db.commit()
         except BaseException:

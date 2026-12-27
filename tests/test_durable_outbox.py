@@ -385,3 +385,76 @@ def test_operator_inspection_exact_config_and_existing_only(tmp_path, capsys):
     assert o.path.read_bytes() == before
     assert main(args+["reconsider","--receipt-id",KEY]) == 0
     assert o.claim().receipt_id == KEY
+
+
+def test_retired_policy_cannot_be_reactivated_even_before_revocation_cleanup(tmp_path):
+    from durable_outbox import receipt_policy_fingerprint
+
+    p1 = receipt_policy_fingerprint("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
+    p2 = receipt_policy_fingerprint("lab", ["lab"], "owner", ["owner"])
+    a = store(tmp_path, policy=p1)
+    a.enqueue({**IDENTITY, "source_actor": "astrbot"}, payload())
+    b = store(tmp_path, policy=p2)
+    # Original pending payload hasn't even reached the worker-side ACL check.
+    original = raw(b)
+    assert original[0][3] == "pending"
+    with pytest.raises(OutboxError, match="configuration_retired"):
+        store(tmp_path, policy=p1)
+    assert raw(b) == original
+    with pytest.raises(OutboxError, match="configuration_mismatch"):
+        a.claim()
+    lease = b.claim()
+    assert b.review(lease, "authorization_denied")
+    assert raw(b) == [(None, None, 0, "review")]
+    with pytest.raises(OutboxError, match="configuration_retired"):
+        store(tmp_path, policy=p1)
+    assert b.claim() is None
+
+
+def _open_policy(path, policy, gate, results):
+    gate.wait(10)
+    try:
+        q = DurableOutbox(path, clock=Clock(), allowed_tools=("sample",), policy=policy)
+        results.put(("ok", q.peek()[0]["state"]))
+    except OutboxError as exc:
+        results.put(("error", exc.reason))
+
+
+def test_retired_policy_fence_serializes_stale_and_current_process_open(tmp_path):
+    a = store(tmp_path, policy="old")
+    a.enqueue(IDENTITY, payload())
+    b = store(tmp_path, policy="new")
+    ctx = multiprocessing.get_context("spawn")
+    gate, results = ctx.Event(), ctx.Queue()
+    processes = [ctx.Process(target=_open_policy,args=(str(b.path),policy,gate,results))
+                 for policy in ("old","new")]
+    try:
+        for process in processes:
+            process.start()
+        gate.set()
+        got = {results.get(timeout=10) for _ in processes}
+        assert got == {("error","configuration_retired"), ("ok","pending")}
+        assert b.peek()[0]["state"] == "pending"
+    finally:
+        for process in processes:
+            process.join(5)
+            if process.is_alive():
+                process.kill()
+                process.join()
+
+
+def test_retired_history_is_bounded_and_never_evicts_old_policy(tmp_path, monkeypatch):
+    import durable_outbox
+
+    monkeypatch.setattr(durable_outbox, "_MAX_RETIRED_CONFIGS", 2)
+    a = store(tmp_path, policy="first")
+    a.enqueue(IDENTITY, payload())
+    store(tmp_path, policy="second")
+    c = store(tmp_path, policy="third")
+    with pytest.raises(OutboxError, match="policy_history_full"):
+        store(tmp_path, policy="fourth")
+    with pytest.raises(OutboxError, match="configuration_retired"):
+        store(tmp_path, policy="first")
+    assert c.peek()[0]["state"] == "pending"
+    with closing(sqlite3.connect(c.path)) as db:
+        assert db.execute("SELECT count(*) FROM outbox_retired_config").fetchone()[0] == 2

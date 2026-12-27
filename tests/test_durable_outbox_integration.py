@@ -144,6 +144,12 @@ def test_real_hook_lost_ack_restart_duplicate_without_new_hook(tmp_path, monkeyp
 def test_hook_denies_sensitive_oversize_before_old_truncation(tmp_path, monkeypatch, caplog):
     async def run():
         async with server_fixture(tmp_path / "service", monkeypatch) as (chat, port):
+            # Other test modules install an AstrBot import stub at collection.
+            # Bind the actual hook module's logger explicitly so this fixture
+            # always observes the same warning and redaction boundary.
+            monkeypatch.setitem(chat.plugin.on_tool_respond.__func__.__globals__,
+                                "logger", LOG)
+            caplog.set_level(logging.WARNING, logger=LOG.name)
             c = make_client(monkeypatch, tmp_path / "outbox" / "receipts.db", port)
             calls = []
 
@@ -414,6 +420,16 @@ def test_new_local_policy_fences_old_running_client(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="configuration_mismatch"):
             await old._send_outbox_lease(lease, LOG)
         assert not calls
+        # Restarting an old configuration cannot reactivate its retired policy
+        # or invalidate the new policy. No fallback if startup is refused.
+        stale = make_client(monkeypatch, path, platform_ids=["fixture", "webchat"],
+                            sender_ids=["owner", "astrbot"])
+        stale.call = forbidden
+        assert not await stale.start_receipts(LOG)
+        assert stale._outbox_failed and stale.outbox is None
+        assert await stale.record_receipt(ident, FIELDS, LOG) is None
+        assert not calls and new.outbox.inspect()[0]["receipt_id"] == key
+        await stale.close_receipts(LOG)
         await old.close_receipts(LOG)
         await new.close_receipts(LOG)
 

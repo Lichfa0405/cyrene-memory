@@ -260,7 +260,7 @@ class RemoteMemory:
                 "unsupported_queue_security", "unexpected_queue_file",
                 "unsupported_queue_journal", "queue_replaced", "orphan_queue_sidecar",
                 "unsupported_secure_delete", "invalid_database_schema",
-                "database_replaced", "empty_database", "policy_changed", "configuration_changed", "configuration_mismatch"}
+                "database_replaced", "empty_database", "policy_changed", "configuration_changed", "configuration_mismatch", "configuration_retired", "policy_history_full"}
         if not reason and type(exc).__name__ == "OutboxPrivacyError" and str(exc) in allowed:
             reason = str(exc)
         if RemoteMemory._database_busy(exc):
