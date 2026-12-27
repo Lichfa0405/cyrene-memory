@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from durable_outbox import DurableOutbox, OutboxError
+from durable_outbox import DurableOutbox, OutboxError, ReceiptPolicy
 
 IDENTITY = {"platform_id": "lab", "sender_id": "owner", "session_id": "room"}
 KEY = "a" * 32
@@ -319,19 +319,21 @@ def test_later_higher_attempt_limit_does_not_expand_original_receipt_budget(tmp_
 
 
 def test_changed_identity_policy_stops_old_instance_claim_and_settlement(tmp_path):
-    from durable_outbox import receipt_policy_fingerprint
-
-    p1 = receipt_policy_fingerprint("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
-    p2 = receipt_policy_fingerprint("lab", ["lab"], "owner", ["owner"])
-    assert p1 != p2
-    o = store(tmp_path, policy=p1, lease_seconds=2)
-    o.enqueue({**IDENTITY, "source_actor": "astrbot"}, payload())
+    p1 = ReceiptPolicy("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
+    p2 = ReceiptPolicy("lab", ["lab"], "owner", ["owner"])
+    assert p1.fingerprint != p2.fingerprint
+    o = store(tmp_path, authorization=p1, lease_seconds=2)
+    # This is a still-authorized receipt. Its live lease must survive a policy
+    # activation exactly while the old handle is fenced from settling it.
+    o.enqueue(IDENTITY, payload())
     l = o.claim()
-    q = store(tmp_path, policy=p2, lease_seconds=2)
+    previous = o.peek()[0]
+    q = store(tmp_path, authorization=p2, lease_seconds=2)
     with pytest.raises(OutboxError, match="configuration_mismatch"):
         o.check(l)
     with pytest.raises(OutboxError, match="configuration_mismatch"):
         o.confirm(l, 1, False)
+    assert q.peek()[0] == previous
     assert q.peek()[0]["state"] == "sending"
 
 
@@ -359,8 +361,8 @@ def test_operator_inspection_exact_config_and_existing_only(tmp_path, capsys):
     }
     binding = hashlib.sha256(json.dumps(["http://127.0.0.1:7291/api/v1/astrbot/memory", "owner"],
                                          ensure_ascii=False).encode()).hexdigest()
-    policy = receipt_policy_fingerprint("lab", ["lab"], "owner", ["owner"])
-    o = DurableOutbox(tmp_path/"queue"/"outbox.db", binding=binding, policy=policy,
+    policy = ReceiptPolicy("lab", ["lab"], "owner", ["owner"])
+    o = DurableOutbox(tmp_path/"queue"/"outbox.db", binding=binding, authorization=policy,
                       allowed_tools=("sample",))
     o.enqueue(IDENTITY, payload())
     o.review(o.claim(), "invalid_ack")
@@ -388,26 +390,24 @@ def test_operator_inspection_exact_config_and_existing_only(tmp_path, capsys):
 
 
 def test_retired_policy_cannot_be_reactivated_even_before_revocation_cleanup(tmp_path):
-    from durable_outbox import receipt_policy_fingerprint
-
-    p1 = receipt_policy_fingerprint("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
-    p2 = receipt_policy_fingerprint("lab", ["lab"], "owner", ["owner"])
-    a = store(tmp_path, policy=p1)
-    a.enqueue({**IDENTITY, "source_actor": "astrbot"}, payload())
-    b = store(tmp_path, policy=p2)
-    # Original pending payload hasn't even reached the worker-side ACL check.
+    p1 = ReceiptPolicy("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
+    p2 = ReceiptPolicy("lab", ["lab"], "owner", ["owner"])
+    a = store(tmp_path, authorization=p1)
+    a.enqueue({**IDENTITY, "platform_id": "webchat", "source_actor": "astrbot"}, payload())
+    # Activation itself now performs revocation cleanup. There is no period in
+    # which a previously retired configuration can re-open and send the row.
+    b = store(tmp_path, authorization=p2)
     original = raw(b)
-    assert original[0][3] == "pending"
+    assert original == [(None, None, 0, "review")]
+    assert b.peek()[0]["reason"] == "authorization_denied"
     with pytest.raises(OutboxError, match="configuration_retired"):
-        store(tmp_path, policy=p1)
+        store(tmp_path, authorization=p1)
     assert raw(b) == original
     with pytest.raises(OutboxError, match="configuration_mismatch"):
         a.claim()
-    lease = b.claim()
-    assert b.review(lease, "authorization_denied")
-    assert raw(b) == [(None, None, 0, "review")]
+    assert b.claim() is None and not b.reconsider(KEY)
     with pytest.raises(OutboxError, match="configuration_retired"):
-        store(tmp_path, policy=p1)
+        store(tmp_path, authorization=p1)
     assert b.claim() is None
 
 
@@ -458,3 +458,129 @@ def test_retired_history_is_bounded_and_never_evicts_old_policy(tmp_path, monkey
     assert c.peek()[0]["state"] == "pending"
     with closing(sqlite3.connect(c.path)) as db:
         assert db.execute("SELECT count(*) FROM outbox_retired_config").fetchone()[0] == 2
+
+def test_hash_only_cannot_open_or_activate_host_bound_queue(tmp_path):
+    import hashlib
+    import json
+    from durable_outbox import receipt_policy_fingerprint
+
+    policy = ReceiptPolicy("lab", [], "owner", [])
+    binding = "b" * 64
+    old = store(tmp_path, binding=binding, authorization=policy)
+    old.enqueue(IDENTITY, payload())
+    assert policy.fingerprint == receipt_policy_fingerprint("lab", [], "owner", [])
+    old_hash = hashlib.sha256(json.dumps(
+        ["lab", ["lab"], "owner", ["owner"]], sort_keys=True,
+        ensure_ascii=False, separators=(",", ":")
+    ).encode()).hexdigest()
+    assert old_hash == policy.fingerprint
+    before = old.path.read_bytes()
+    for kwargs in ({"binding": binding, "policy": policy.fingerprint},
+                   {"binding": binding, "policy": "opaque"},
+                   {"binding": binding, "authorization": policy, "policy": "mismatch"}):
+        with pytest.raises(OutboxError, match="invalid_config"):
+            store(tmp_path, **kwargs)
+        assert old.path.read_bytes() == before
+    assert old.claim().receipt_id == KEY
+
+
+def test_activation_scrubs_delayed_live_and_review_rows_and_regrant_cannot_revive(tmp_path):
+    c = Clock()
+    prior = ReceiptPolicy("lab", ["lab", "webchat"], "owner", ["owner", "astrbot"])
+    narrow = ReceiptPolicy("lab", ["lab", "webchat"], "owner", ["owner"])
+    regrant = ReceiptPolicy("lab", ["lab", "webchat"], "owner", ["owner", "astrbot", "extra"])
+    old = store(tmp_path,c,authorization=prior)
+    revoked = {**IDENTITY,"platform_id":"webchat","source_actor":"astrbot"}
+    keys = [str(i) * 32 for i in range(1,4)]
+    legal = "4"*32
+    old.enqueue(revoked,payload(keys[0]))
+    assert old.retry(old.claim(),"transport_error")
+    old.enqueue(revoked,payload(keys[1]))
+    active = old.claim()
+    old.enqueue(revoked,payload(keys[2]))
+    assert old.review(old.claim(),"delivery_unknown")
+    old.enqueue(IDENTITY,payload(legal))
+    before = {r["receipt_id"]: r for r in old.peek()}
+    assert [before[k]["state"] for k in keys] == ["pending","sending","review"]
+    assert before[keys[0]]["available_at"] > c.now
+    current = store(tmp_path,c,authorization=narrow)
+    after = {r["receipt_id"]:r for r in current.peek()}
+    assert after[legal] == before[legal]
+    for k in keys:
+        assert after[k]["state"] == "review"
+        assert after[k]["reason"] == "authorization_denied"
+        assert after[k]["byte_count"] == 0 and after[k]["lease_until"] is None
+        assert after[k]["attempts"] == before[k]["attempts"]
+    with closing(sqlite3.connect(current.path)) as db:
+        assert db.execute("SELECT count(*) FROM outbox_records WHERE state='review' AND "
+                          "identity_json IS NULL AND payload_json IS NULL AND token IS NULL").fetchone()[0] == 3
+    with pytest.raises(OutboxError, match="configuration_mismatch"):
+        old.confirm(active, 1, False)
+    assert not current.confirm(active, 1, False)
+    granted = store(tmp_path,c,authorization=regrant)
+    for k in keys:
+        assert not granted.reconsider(k)
+        assert granted.enqueue(revoked,payload(k)) == k  # exact ID dedup; no revival
+    assert granted.confirm(granted.claim(), 2, False)
+    new = "5"*32
+    granted.enqueue(revoked,payload(new))
+    assert granted.confirm(granted.claim(), 3, False)
+    assert granted.claim() is None
+
+
+def test_activation_full_sweep_handles_future_rows_beyond_claim_scan_limit(tmp_path):
+    c = Clock()
+    prior = ReceiptPolicy("lab", ["lab","webchat"], "owner", ["owner","astrbot"])
+    narrow = ReceiptPolicy("lab", ["lab"], "owner", ["owner"])
+    q = store(tmp_path,c,authorization=prior)
+    for i in range(80):
+        q.enqueue({**IDENTITY,"platform_id":"webchat","source_actor":"astrbot"},payload(f"{i:032x}"))
+    switched = store(tmp_path,c,authorization=narrow)
+    assert all(r["state"] == "review" and r["reason"] == "authorization_denied"
+               and r["byte_count"] == 0 for r in switched.peek())
+    assert len(switched.peek()) == 80
+
+
+def test_activation_sweep_rollback_preserves_old_policy_retirement_and_rows(tmp_path, monkeypatch):
+    c = Clock()
+    prior = ReceiptPolicy("lab", ["lab","webchat"], "owner", ["owner","astrbot"])
+    narrow = ReceiptPolicy("lab", ["lab"], "owner", ["owner"])
+    q = store(tmp_path,c,authorization=prior)
+    invalid = {**IDENTITY,"platform_id":"webchat","source_actor":"astrbot"}
+    for k in (KEY, "b"*32):
+        q.enqueue(invalid,payload(k))
+    before = q.peek()
+    private_before = raw(q)
+    review = DurableOutbox._review_row
+    def fail_after_first(self, db, key, reason, now):
+        review(self,db,key,reason,now)
+        raise RuntimeError("synthetic activation interruption")
+    with monkeypatch.context() as m:
+        m.setattr(DurableOutbox,"_review_row",fail_after_first)
+        with pytest.raises(RuntimeError,match="synthetic activation interruption"):
+            store(tmp_path,c,authorization=narrow)
+    assert q.peek() == before and raw(q) == private_before
+    with closing(sqlite3.connect(q.path)) as db:
+        assert db.execute("SELECT count(*) FROM outbox_retired_config").fetchone()[0] == 0
+        assert db.execute("SELECT config_hash FROM outbox_meta").fetchone()[0] == q.config_hash
+    switched = store(tmp_path,c,authorization=narrow)
+    assert switched.claim() is None
+    assert all(row["state"] == "review" and row["byte_count"] == 0 for row in switched.peek())
+
+
+def test_activation_capacity_only_narrowing_preserves_all_legal_backlog(tmp_path):
+    c = Clock()
+    auth = ReceiptPolicy("lab", [], "owner", [])
+    q = store(tmp_path,c,authorization=auth)
+    q.enqueue(IDENTITY,payload())
+    assert q.retry(q.claim(),"transport_error")
+    q.enqueue(IDENTITY,payload("b"*32))
+    lease = q.claim()
+    q.enqueue(IDENTITY,payload("c"*32))
+    assert q.review(q.claim(),"invalid_ack")
+    before = q.peek()
+    private_before = raw(q)
+    switched = store(tmp_path,c,authorization=auth,max_records=1,max_bytes=1)
+    assert switched.peek() == before and raw(switched) == private_before
+    with pytest.raises(OutboxError,match="configuration_mismatch"):
+        q.confirm(lease,1,False)

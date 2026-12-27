@@ -453,3 +453,150 @@ def test_server_current_permission_denial_is_permanent(tmp_path, monkeypatch):
                 await c.close_receipts(LOG)
 
     asyncio.run(run())
+
+
+def test_no_event_activation_scrubs_delayed_alias_and_new_grant_only_sends_new_record(
+        tmp_path, monkeypatch, capsys):
+    """Policy activation, not polling, decides the fate of old receipts.
+
+    The completed hook and HTTP receiver are real code paths with synthetic
+    identity/material.  The old retry timestamp is deliberately far away so
+    passing cannot depend on a recovery worker happening to claim it.
+    """
+    import json
+    import time
+    from durable_outbox import main as operator_main
+
+    async def run():
+        async with server_fixture(tmp_path / "service", monkeypatch,
+                                  ("fixture", "webchat")) as (chat, port):
+            path = tmp_path / "outbox" / "receipts.db"
+            base = dict(platform_ids=["fixture", "webchat"],
+                        sender_ids=["owner", "astrbot"])
+            first = make_client(monkeypatch, path, port, **base)
+            sent = []
+
+            async def offline(identity, action, **fields):
+                sent.append((dict(identity), dict(fields)))
+                raise MemoryBridgeError("fixture offline")
+
+            first.call = offline
+            try:
+                # User-facing hook preserves source_actor locally but only
+                # canonical owner appears in the HTTP wire envelope.
+                await hook(chat, first, sender="astrbot", platform="webchat")
+                await hook(chat, first, sender="owner", platform="fixture")
+                rows = await eventually(
+                    first, lambda r: len(r) == 2 and
+                    all(x["state"] == "pending" and x["attempts"] == 1 for x in r))
+                assert len(sent) == 2
+                key = next(fields["receipt_id"] for identity, fields in sent
+                           if identity["platform_id"] == "webchat")
+                legal_key = next(fields["receipt_id"] for identity, fields in sent
+                                 if identity["platform_id"] == "fixture")
+                assert all(identity["sender_id"] == "owner" and
+                           "source_actor" not in identity for identity, _ in sent)
+            finally:
+                await first.close_receipts(LOG)
+            # No callbacks or network attempts during configuration B.
+            # Set only the revoked record's synthetic deadline in the future;
+            # the valid row keeps its original timing, age, and attempts.
+            with closing(sqlite3.connect(path)) as db, db:
+                before = db.execute(
+                    "SELECT created_at,expires_at,attempts,attempt_limit "
+                    "FROM outbox_records WHERE receipt_id=?", (key,)
+                ).fetchone()
+                db.execute("UPDATE outbox_records SET available_at=? WHERE receipt_id=?",
+                           (time.time() + 60, key))
+            second = make_client(monkeypatch, path, port,
+                                 platform_ids=base["platform_ids"],
+                                 sender_ids=["owner"])
+            bad_calls = []
+
+            async def second_call(identity, action, **fields):
+                bad_calls.append(fields["receipt_id"])
+                raise MemoryBridgeError("fixture offline")
+
+            second.call = second_call
+            try:
+                assert await second.start_receipts(LOG)
+                # Synchronous metadata observation immediately after activation;
+                # no event-loop yield or polling needed to classify either row.
+                by_id = {r["receipt_id"]: r for r in second.outbox.peek()}
+                revoked = by_id[key]
+                assert revoked["state"] == "review"
+                assert revoked["reason"] == "authorization_denied"
+                assert revoked["byte_count"] == 0
+                assert (revoked["created_at"], revoked["expires_at"],
+                        revoked["attempts"], revoked["attempt_limit"]) == before
+                assert by_id[legal_key]["state"] == "pending"
+                assert by_id[legal_key]["byte_count"] > 0
+                assert by_id[legal_key]["attempts"] == 1
+                with closing(sqlite3.connect(path)) as db:
+                    assert db.execute(
+                        "SELECT identity_json,payload_json,token,lease_until "
+                        "FROM outbox_records WHERE receipt_id=?", (key,)
+                    ).fetchone() == (None, None, None, None)
+                assert await second.reconsider_receipt(key, LOG) is False
+            finally:
+                await second.close_receipts(LOG)
+            assert key not in bad_calls
+
+            # Change to C (a new fingerprint, not the retired A fingerprint).
+            # The original actor is now allowed to create new work, not restore
+            # a historical receipt whose payload has already been invalidated.
+            third = make_client(monkeypatch, path, port,
+                                platform_ids=base["platform_ids"],
+                                sender_ids=["owner", "astrbot", "extra"])
+            try:
+                assert await third.start_receipts(LOG)
+                assert await third.reconsider_receipt(key, LOG) is False
+                await hook(chat, third, sender="astrbot", platform="webchat")
+                final = await eventually(
+                    third, lambda r: len(r) == 3 and
+                    sum(x["state"] == "confirmed" for x in r) == 2)
+                by_id = {r["receipt_id"]: r for r in final}
+                assert by_id[key]["state"] == "review"
+                assert by_id[key]["reason"] == "authorization_denied"
+                assert by_id[key]["byte_count"] == 0
+                assert by_id[key]["attempts"] == 1
+                assert by_id[legal_key]["state"] == "confirmed"
+                fresh_key, = set(by_id) - {key, legal_key}
+                assert by_id[fresh_key]["state"] == "confirmed"
+                receipts, count = service_rows(chat)
+                assert count == 2 and {r[0] for r in receipts} == {legal_key, fresh_key}
+            finally:
+                await third.close_receipts(LOG)
+
+            # Owner-local CLI shares the exact active policy and may inspect
+            # metadata, but cannot resurrect the revoked historical receipt.
+            operator_cfg = {
+                "endpoint": f"http://127.0.0.1:{port}",
+                "platform_id": "fixture",
+                "platform_ids": base["platform_ids"],
+                "sender_id": "owner",
+                "sender_ids": ["owner", "astrbot", "extra"],
+                "durable_outbox_max_records": 1024,
+                "durable_outbox_max_bytes": 16_000_000,
+                "durable_outbox_max_age": 86400,
+                "durable_outbox_max_attempts": 12,
+                "durable_outbox_lease_seconds": 30,
+                "durable_outbox_allowed_tools": ["sample"],
+            }
+            cfg_path = tmp_path / "operator.json"
+            cfg_path.write_text(json.dumps(operator_cfg))
+            argv = ["--db", str(path), "--config", str(cfg_path)]
+            assert operator_main(argv + ["inspect"]) == 0
+            metadata = json.loads(capsys.readouterr().out)
+            assert {r["receipt_id"]: r["state"] for r in metadata}[key] == "review"
+            assert all("identity_json" not in row and "payload_json" not in row
+                       for row in metadata)
+            assert operator_main(argv + ["reconsider", "--receipt-id", key]) == 1
+            assert json.loads(capsys.readouterr().out)["reconsidered"] is False
+            # A stale note/CLI config is read-only and cannot change authority.
+            cfg_path.write_text(json.dumps({**operator_cfg, "sender_ids": ["owner"]}))
+            before_bytes = path.read_bytes()
+            assert operator_main(argv + ["inspect"]) == 2
+            assert path.read_bytes() == before_bytes
+
+    asyncio.run(run())

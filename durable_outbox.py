@@ -110,20 +110,56 @@ def _canonical(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
+@dataclass(frozen=True)
+class ReceiptPolicy:
+    """Trusted runtime route authorization, not persisted in the queue metadata.
+
+    The normalized fingerprint remains compatible with existing schema v2.
+    """
+    platform: str
+    platforms: tuple
+    actor: str
+    actors: tuple
+
+    def __post_init__(self):
+        def valid(value):
+            return type(value) is str and bool(value.strip()) and len(value) <= 256
+
+        if not valid(self.platform) or not valid(self.actor):
+            raise OutboxError("invalid_config")
+        if any(type(values) not in (list, tuple) or len(values) > 128
+               or not all(valid(value) for value in values)
+               for values in (self.platforms, self.actors)):
+            raise OutboxError("invalid_config")
+        object.__setattr__(self, "platforms", tuple(sorted(set(self.platforms or (self.platform,)))))
+        object.__setattr__(self, "actors", tuple(sorted(set(self.actors or (self.actor,)))))
+
+    @property
+    def fingerprint(self):
+        value = [self.platform, list(self.platforms), self.actor, list(self.actors)]
+        return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+    def allows(self, identity):
+        """The same original-source and canonical-route ACL at all boundaries."""
+        if not isinstance(identity, dict) or set(identity) not in (
+            {"platform_id", "sender_id", "session_id"},
+            {"platform_id", "sender_id", "session_id", "source_actor"},
+        ):
+            return False
+        if not all(type(value) is str for value in identity.values()):
+            return False
+        sender = identity["sender_id"]
+        source = identity.get("source_actor", sender)
+        platform = identity["platform_id"]
+        return (sender == self.actor and platform in self.platforms
+                and source in self.actors
+                and (source == self.actor or platform == "webchat")
+                and 0 < len(identity["session_id"]) <= 256)
+
+
 def receipt_policy_fingerprint(platform, platforms, actor, actors):
     """Non-secret identity policy fingerprint shared by host and operator."""
-    def valid(value):
-        return type(value) is str and bool(value.strip()) and len(value) <= 256
-
-    if not valid(platform) or not valid(actor):
-        raise OutboxError("invalid_config")
-    if any(type(values) not in (list, tuple) or len(values) > 128
-           or not all(valid(value) for value in values)
-           for values in (platforms, actors)):
-        raise OutboxError("invalid_config")
-    value = [platform, sorted(set(platforms or (platform,))),
-             actor, sorted(set(actors or (actor,)))]
-    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+    return ReceiptPolicy(platform, platforms, actor, actors).fingerprint
 
 
 def _encoded(identity, payload):
@@ -137,7 +173,8 @@ def _encoded(identity, payload):
 class DurableOutbox:
     def __init__(self, path, *, max_records=1024, max_bytes=16_000_000,
                  max_age=86400, max_attempts=12, lease_seconds=30,
-                 clock=time.time, binding="", allowed_tools=(), policy="", create=True):
+                 clock=time.time, binding="", allowed_tools=(), policy="",
+                 authorization=None, create=True):
         self.path = Path(path).absolute()
         self.max_records = _int_limit(max_records, 1, 10000)
         self.max_bytes = _int_limit(max_bytes, 1, 256_000_000)
@@ -151,6 +188,18 @@ class DurableOutbox:
             type(name) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name) for name in allowed_tools
         ):
             raise OutboxError("invalid_config")
+        if authorization is not None:
+            if not isinstance(authorization, ReceiptPolicy):
+                raise OutboxError("invalid_config")
+            if policy and policy != authorization.fingerprint:
+                raise OutboxError("invalid_config")
+            policy = authorization.fingerprint
+        elif re.fullmatch(r"[0-9a-fA-F]{64}", policy) or re.fullmatch(r"[0-9a-fA-F]{64}", binding):
+            # A real host's binding and policy are hashes. Do not accept a
+            # hash-only activation: the fingerprint cannot authorize a row.
+            # Unbound/explicitly synthetic low-level queues have no route ACL.
+            raise OutboxError("invalid_config")
+        self.authorization = authorization
         self.allowed_tools = tuple(allowed_tools)
         self.clock = clock
         self.binding_hash = hashlib.sha256(binding.encode("utf-8")).hexdigest()
@@ -183,7 +232,13 @@ class DurableOutbox:
             try:
                 with self._transaction(initialize=True, readonly=not create) as db:
                     if create:
-                        self._cleanup(db, self._now(db))
+                        now = self._now(db)
+                        # The new config hash, retirement of the previous hash,
+                        # historical authorization decisions and TTL cleanup
+                        # all commit together (or all roll back). No due-time
+                        # or worker scheduling decision controls revocation.
+                        self._reauthorize(db, now)
+                        self._cleanup(db, now)
                 break
             except OutboxError as exc:
                 if exc.reason != "empty_database" or not create or delay == .15:
@@ -295,6 +350,54 @@ class DurableOutbox:
             byte_count=CASE WHEN ? THEN 0 ELSE byte_count END
             WHERE receipt_id=?""", (now, reason, clear, clear, clear, receipt_id))
 
+    def _authorization_reason(self, identity, payload):
+        if self.authorization is not None and not self.authorization.allows(identity):
+            return "authorization_denied"
+        try:
+            validate_persistable(identity, payload, allowed_tools=self.allowed_tools)
+        except ValueError:
+            return "privacy_denied"
+        return None
+
+    @staticmethod
+    def _decode_record(row):
+        try:
+            identity = json.loads(row["identity_json"])
+            payload = json.loads(row["payload_json"])
+            _, _, nbytes, digest = _encoded(identity, payload)
+            if (payload["receipt_id"] != row["receipt_id"]
+                    or digest != row["payload_hash"] or nbytes != row["byte_count"]):
+                raise ValueError("payload_corrupt")
+        except (TypeError, ValueError, KeyError, UnicodeError, RecursionError):
+            return None
+        return identity, payload
+
+    def _reauthorize(self, db, now):
+        """Irreversible decisions for all unconfirmed payloads in one tx.
+
+        Keyset batches bound memory only; no intermediate commit. Legal rows
+        (including live leases and delayed retries) retain their entire state.
+        Previously cleared review tombstones never acquire content again.
+        """
+        last = ""
+        while True:
+            rows = db.execute("""SELECT receipt_id,payload_hash,identity_json,payload_json,
+                byte_count,state FROM outbox_records
+                WHERE receipt_id>? AND state IN ('pending','sending','review')
+                ORDER BY receipt_id LIMIT 64""", (last,)).fetchall()
+            if not rows:
+                return
+            for row in rows:
+                last = row["receipt_id"]
+                if (row["state"] == "review" and row["identity_json"] is None
+                        and row["payload_json"] is None and row["byte_count"] == 0):
+                    continue
+                decoded = self._decode_record(row)
+                reason = (self._authorization_reason(*decoded) if decoded is not None
+                          else "payload_corrupt")
+                if reason:
+                    self._review_row(db, last, reason, now)
+
     def enqueue(self, identity, payload):
         """Persist the exact accepted record before any network dispatch.
 
@@ -302,6 +405,8 @@ class DurableOutbox:
         creating or reactivating a row. Conflicting ID/body is rejected.
         """
         validate_persistable(identity, payload, allowed_tools=self.allowed_tools)
+        if self.authorization is not None and not self.authorization.allows(identity):
+            raise OutboxError("authorization_denied")
         key = payload["receipt_id"]
         if not re.fullmatch(r"[0-9a-f]{32}", key):
             raise OutboxError("invalid_payload")
@@ -347,19 +452,14 @@ class DurableOutbox:
                 if row is None:
                     return None
                 key = row["receipt_id"]
-                try:
-                    identity = json.loads(row["identity_json"])
-                    payload = json.loads(row["payload_json"])
-                    _, _, nbytes, digest = _encoded(identity, payload)
-                    if payload["receipt_id"] != key or digest != row["payload_hash"] or nbytes != row["byte_count"]:
-                        raise ValueError("payload_corrupt")
-                except (TypeError, ValueError, KeyError, UnicodeError, RecursionError):
+                decoded = self._decode_record(row)
+                if decoded is None:
                     self._review_row(db, key, "payload_corrupt", now)
                     continue
-                try:
-                    validate_persistable(identity, payload, allowed_tools=self.allowed_tools)
-                except ValueError:
-                    self._review_row(db, key, "privacy_denied", now)
+                identity, payload = decoded
+                reason = self._authorization_reason(identity, payload)
+                if reason:
+                    self._review_row(db, key, reason, now)
                     continue
                 token, attempt = uuid4().hex, row["attempts"] + 1
                 until = min(now + self.lease_seconds, row["expires_at"], row["created_at"] + self.max_age)
@@ -449,12 +549,17 @@ class DurableOutbox:
             raise OutboxError("invalid_payload")
         with self._transaction() as db:
             now = self._now(db)
-            row = db.execute("""SELECT state,reason,attempts,attempt_limit,byte_count,payload_json,
-                created_at,expires_at FROM outbox_records WHERE receipt_id=?""", (receipt_id,)).fetchone()
+            row = db.execute("SELECT * FROM outbox_records WHERE receipt_id=?", (receipt_id,)).fetchone()
             if (not row or row["state"] != "review" or row["reason"] not in _RECONSIDER
                     or row["expires_at"] <= now or row["created_at"] + self.max_age <= now
                     or row["attempts"] >= min(self.max_attempts, row["attempt_limit"])
                     or not row["byte_count"] or row["payload_json"] is None):
+                return False
+            decoded = self._decode_record(row)
+            reason = (self._authorization_reason(*decoded) if decoded is not None
+                      else "payload_corrupt")
+            if reason:
+                self._review_row(db, receipt_id, reason, now)
                 return False
             db.execute("""UPDATE outbox_records SET state='pending',updated_at=?,available_at=?,
                 token=NULL,lease_until=NULL,reason='manual_reconsider' WHERE receipt_id=?""", (now, now, receipt_id))
@@ -514,9 +619,9 @@ def _operator_store(path, config):
     wire_endpoint = f"http://127.0.0.1:{url.port}/api/v1/astrbot/memory"
     binding = hashlib.sha256(json.dumps([wire_endpoint, actor], ensure_ascii=False).encode("utf-8")).hexdigest()
     options = {name: config["durable_outbox_" + name] for name in names}
-    policy = receipt_policy_fingerprint(config["platform_id"], config["platform_ids"],
-                                        actor, config["sender_ids"])
-    return DurableOutbox(path, create=False, binding=binding, policy=policy, **options)
+    authorization = ReceiptPolicy(config["platform_id"], config["platform_ids"],
+                                  actor, config["sender_ids"])
+    return DurableOutbox(path, create=False, binding=binding, authorization=authorization, **options)
 
 
 def main(argv=None):

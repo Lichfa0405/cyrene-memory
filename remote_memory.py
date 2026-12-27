@@ -131,11 +131,18 @@ class RemoteMemory:
         self._outbox_failed = True
         logger.warning("[Cyrene Memory] 持久补送启动重试耗尽，需检查队列并重载")
 
+    def _receipt_policy(self):
+        try:
+            from .durable_outbox import ReceiptPolicy
+        except ImportError:  # top-level imports used by offline tests
+            from durable_outbox import ReceiptPolicy
+        return ReceiptPolicy(self.platform, self.platforms, self.actor, self.actors)
+
     def _open_outbox(self):
         try:
-            from .durable_outbox import DurableOutbox, receipt_policy_fingerprint
+            from .durable_outbox import DurableOutbox
         except ImportError:  # top-level imports used by offline tests
-            from durable_outbox import DurableOutbox, receipt_policy_fingerprint
+            from durable_outbox import DurableOutbox
         path = self._outbox_path
         if path is None:
             # No CYRENE_DB or hardcoded old paths: this is a NEW independent
@@ -147,8 +154,11 @@ class RemoteMemory:
             # urllib uses an 8-second socket timeout, not a hard total
             # deadline. Even a long lease cannot exclude all late arrivals.
             raise ValueError("invalid outbox lease")
-        policy = receipt_policy_fingerprint(self.platform, self.platforms, self.actor, self.actors)
-        return DurableOutbox(Path(path), policy=policy, **self._outbox_options)
+        # The store must receive the actual trusted local identity policy, not
+        # just a digest. Activation can then invalidate previously accepted
+        # records even when their retries or leases are not yet due.
+        return DurableOutbox(Path(path), authorization=self._receipt_policy(),
+                             **self._outbox_options)
 
     @staticmethod
     def _database_busy(exc):
@@ -201,20 +211,11 @@ class RemoteMemory:
         return True
 
     def _current_receipt_identity(self, identity):
-        """Revalidate the exact original local actor and normalized wire route."""
-        if not isinstance(identity, dict):
+        """Match the same local/wire identity policy used during activation."""
+        try:
+            return self._receipt_policy().allows(identity)
+        except ValueError:
             return False
-        sender = identity.get("sender_id")
-        source_actor = identity.get("source_actor", sender)
-        platform = identity.get("platform_id")
-        session = identity.get("session_id")
-        if (set(identity) - {"sender_id", "source_actor", "platform_id", "session_id"}
-                or sender != self.actor or platform not in self.platforms
-                or source_actor not in self.actors
-                or (source_actor != self.actor and platform != "webchat")
-                or not isinstance(session, str) or not 0 < len(session) <= 256):
-            return False
-        return True
 
     async def record_receipt(self, identity, fields, logger, *, source_actor=_SOURCE_ACTOR_MISSING):
         """Persist the completed record before any durable transfer attempt."""
@@ -252,7 +253,7 @@ class RemoteMemory:
         # content or paths. Only fixed labels.
         reason = getattr(exc, "reason", "")
         allowed = {"capacity_records", "capacity_bytes", "invalid_payload",
-                "receipt_conflict", "database", "binding_mismatch", "privacy_denied",
+                "receipt_conflict", "database", "binding_mismatch", "privacy_denied", "authorization_denied",
                 "sensitive_payload", "unsafe_queue_path", "unsafe_queue_directory",
                 "unsafe_queue_file", "unsafe_queue_sidecar", "unsafe_queue_parent",
                 "tool_not_approved", "storage_unavailable", "invalid_config",
