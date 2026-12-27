@@ -1,0 +1,218 @@
+{
+  "summary": {
+    "main": {
+      "head": "ad5d0afca7f9c2c29dc5cac2ac01e888738bc3f6",
+      "tree": "4e60a87cef10c224372f55059d5de3ce030afa3d",
+      "dirty": "",
+      "passed": 650,
+      "failed_nodes": 22,
+      "runner_errors": []
+    },
+    "combined": {
+      "head": "3ec13194b4e12fe6f1e2de80fa235c33474e0fe1",
+      "tree": "cdbe36ea32177aecdfccf3ab23894018487b86a3",
+      "dirty": "",
+      "passed": 754,
+      "failed_nodes": 22,
+      "runner_errors": []
+    },
+    "candidate": {
+      "head": "109d9c1a5e218f473af058df53df41766e05967b",
+      "tree": "40eba234cf6b564fd98f0abb0a9c7e4b8ea4aada",
+      "dirty": "",
+      "passed": 844,
+      "failed_nodes": 22,
+      "runner_errors": []
+    }
+  },
+  "comparisons": {
+    "main": {
+      "candidate_only": [],
+      "baseline_only": [],
+      "unchanged": [
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ]
+      ]
+    },
+    "combined": {
+      "candidate_only": [],
+      "baseline_only": [],
+      "unchanged": [
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode"
+        ],
+        [
+          "experiments/project_memory_plan/wiring",
+          "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized"
+        ],
+        [
+          "tests",
+          "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+        ]
+      ]
+    }
+  }
+}
