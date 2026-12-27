@@ -1,5 +1,5 @@
 """Manual reflection over frozen event grants. Only the job archive is writable."""
-from . import reflection_input, reflection_claims
+from . import reflection_input, reflection_claims, reflection_review
 from .privacy import sanitize_payload
 
 
@@ -33,6 +33,7 @@ def result(worker, message, rows):
     if isinstance(message, dict) and "reasoning_content" in message:
         message = {key: value for key, value in message.items() if key != "reasoning_content"}
     parsed = reflection_claims.parse(message, rows)
+    reflection_review.triage(parsed, rows)
     proposal = {**worker.reflection_payload["reflection"], **parsed}
     proposal["proposal_hash"] = worker._digest([worker.owner, proposal])
     cited = {entry["ref"] for claim in parsed["claims"]
