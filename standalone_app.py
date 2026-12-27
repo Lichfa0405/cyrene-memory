@@ -28,6 +28,7 @@ from .standalone_host import (
 )
 from .standalone_model import ChatModel, ModelError
 from .storage import CyreneStorage
+from . import tool_receipts
 
 _SESSION = re.compile(r"[a-f0-9]{32}")
 _LOG = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ class LocalChat:
         self.bridge_token = None
         self.bridge_platform = None
         bridge = settings.get("astrbot_bridge", {})
+        self.tool_receipts_enabled = bridge.get("tool_receipts_enabled") is True
         if bridge.get("enabled", False):
             self.bridge_platform = bridge["platform_id"]
             self.bridge_platforms = tuple(
@@ -383,6 +385,23 @@ class LocalChat:
             session,
             namespace=payload.get("platform_id"),
         )
+        if payload.get("action") == "tool_receipt":
+            if not self.tool_receipts_enabled:
+                raise PermissionError("tool receipts disabled")
+            # Never acquire the ordinary chat lock for receipt I/O.
+            result = await asyncio.to_thread(
+                tool_receipts.record, self.plugin, event,
+                _bridge_text(payload, "receipt_id", 32),
+                _bridge_text(payload, "name", 128),
+                _bridge_text(payload, "arguments", 300),
+                _bridge_text(payload, "output", 200000),
+            )
+            if not result["duplicate"]:
+                try:
+                    await asyncio.to_thread(self.plugin._cleanup_tool_evidence)
+                except OSError:
+                    _LOG.warning("工具原文清理失败，事件已提交")
+            return result
         async with self.lock:
             action = payload.get("action")
             if action == "prepare":
@@ -449,13 +468,13 @@ class LocalChat:
                 safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", name)[:40] or "tool"
                 arguments = _bridge_text(payload, "arguments", 300)
                 output = _bridge_text(payload, "output", 200000)
-                await self.plugin.on_tool_respond(
+                event_id = self.plugin._record_local_tool(
                     event,
                     SimpleNamespace(name=safe_name),
                     arguments,
                     SimpleNamespace(content=output),
                 )
-                return {"ok": True}
+                return {"ok": bool(event_id)}
             raise KeyError("unknown memory operation")
 
     def pilot_owner(self, payload):

@@ -8,7 +8,9 @@ import json
 import os
 import weakref
 from functools import wraps
-from urllib.error import URLError
+from http.client import HTTPException
+from uuid import uuid4
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -20,6 +22,10 @@ PRIVATE_TYPES = {"friendmessage", "private"}
 
 
 class MemoryBridgeError(RuntimeError):
+    pass
+
+
+class _Rejected(MemoryBridgeError):
     pass
 
 
@@ -61,6 +67,64 @@ class RemoteMemory:
         ):
             raise ValueError("需配置 QQ 平台实例 ID 和授权账号 ID。")
         self._share_markers = {}
+        self.receipts_enabled = config.get("tool_receipts_enabled") is True
+        self._receipts = set()
+        self._receipts_closed = False
+        self._slots = asyncio.Semaphore(2)
+
+    _RECEIPT_DELAYS = (0, 1, 2, 4, 8, 16)
+
+    def queue_receipt(self, identity, fields, logger):
+        """Schedule only the immutable record. No tool callback is retained."""
+        if not self.receipts_enabled or self._receipts_closed or len(self._receipts) >= 32:
+            logger.warning("[Cyrene Memory] 工具记录队列关闭或已满，本条未确认")
+            return None
+        key = uuid4().hex
+        payload = dict(receipt_id=key, name=fields["name"][:128],
+                       arguments=fields["arguments"][:300], output=fields["output"][:200000])
+        task = asyncio.create_task(self._deliver_receipt(dict(identity), payload, logger))
+        self._receipts.add(task)
+        task.add_done_callback(self._receipts.discard)
+        return key
+
+    async def _deliver_receipt(self, identity, payload, logger):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 60
+        key = payload["receipt_id"]
+        for attempt, delay in enumerate(self._RECEIPT_DELAYS):
+            if loop.time() + delay >= deadline:
+                break
+            await asyncio.sleep(delay)
+            try:
+                async with self._slots:
+                    if loop.time() >= deadline:
+                        break
+                    reply = await self.call(identity, "tool_receipt", **payload)
+                if (reply.get("ok") is True and reply.get("receipt_id") == key
+                        and type(reply.get("event_id")) is int and reply["event_id"] > 0
+                        and type(reply.get("duplicate")) is bool):
+                    if attempt:
+                        logger.info(f"[Cyrene Memory] 工具记录补送已确认 {key}")
+                    return
+                break
+            except _Rejected:
+                break
+            except MemoryBridgeError:
+                if attempt == 0:
+                    logger.warning(f"[Cyrene Memory] 工具记录等待补送 {key}")
+            except Exception:
+                break
+        logger.warning(f"[Cyrene Memory] 工具记录最终未确认 {key}")
+
+    async def close_receipts(self, logger):
+        self._receipts_closed = True
+        pending = [task for task in self._receipts if not task.done()]
+        if pending:
+            logger.warning(f"[Cyrene Memory] 插件关闭，仍有 {len(pending)} 条工具记录待确认")
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._receipts.clear()
 
     def remember_share(self, event, status="", ticket=None):
         """Keep a whole-turn shared marker even if event extras are dropped."""
@@ -179,7 +243,7 @@ class RemoteMemory:
 
     def _post(self, payload):
         try:
-            data = json.dumps(payload).encode("utf-8")
+            data = json.dumps(payload, ensure_ascii=payload.get("action") != "tool_receipt").encode("utf-8")
             request = Request(
                 self.endpoint,
                 data=data,
@@ -195,7 +259,12 @@ class RemoteMemory:
             if not isinstance(result, dict):
                 raise TypeError("invalid bridge response")
             return result
-        except (URLError, OSError, ValueError, TypeError) as exc:
+        except HTTPError as exc:
+            exc.close()
+            if exc.code in (408, 429, 500, 502, 503, 504):
+                raise MemoryBridgeError(UNAVAILABLE) from exc
+            raise _Rejected(UNAVAILABLE) from exc
+        except (URLError, OSError, ValueError, TypeError, HTTPException) as exc:
             raise MemoryBridgeError(UNAVAILABLE) from exc
 
 

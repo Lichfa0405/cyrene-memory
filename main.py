@@ -579,6 +579,7 @@ class CyreneMemoryPlugin(Star):
     async def terminate(self):
         """插件重载/卸载：取消登记过的后台任务，并清掉向量缓存。"""
         if getattr(self, "remote_memory", None) is not None:
+            await self.remote_memory.close_receipts(logger)
             self._pilot_direct.clear()
             await super().terminate()
             return
@@ -1434,13 +1435,20 @@ class CyreneMemoryPlugin(Star):
                 if isinstance(output, list):
                     output = "\n".join(str(getattr(part, "text", part)) for part in output)
                 try:
-                    await client.call(
-                        identity, "tool_result", name=str(name), arguments=str(tool_args)[:300],
-                        output=str(output)[:200000],
-                    )
+                    fields = dict(name=str(name), arguments=str(tool_args)[:300],
+                                  output=str(output)[:200000])
+                    if getattr(client, "receipts_enabled", False):
+                        client.queue_receipt(identity, fields, logger)
+                        return
+                    reply = await client.call(identity, "tool_result", **fields)
+                    if reply.get("ok") is not True:
+                        raise MemoryBridgeError("tool record not confirmed")
                 except MemoryBridgeError:
                     logger.warning("[Cyrene Memory] 工具记录写入未能确认")
             return
+        self._record_local_tool(event, tool, tool_args, tool_result)
+
+    def _record_local_tool(self, event, tool, tool_args, tool_result):
         if not self.inject_enabled:
             return
         try:
@@ -1477,7 +1485,7 @@ class CyreneMemoryPlugin(Star):
             head = raw.strip().replace("\n", " ")[:80]
             ref = self._dump_tool_raw(name, raw) if raw else ""
             summary = f"[工具] {name} 参数={args_txt} 输出={len(raw)}字 首行={head}"
-            self.storage.append_event(
+            return self.storage.append_event(
                 "tool", summary, session=session, user_id=user_id, kind="tool", ref=ref
             )
         except Exception as e:
