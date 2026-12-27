@@ -1,0 +1,154 @@
+{
+  "baseline": "4770242ad186d1e8aa9bebe405ed5ddd2b3ed9e0",
+  "D01": {
+    "status": "FAIL_OBSERVED",
+    "before": {
+      "keys": [
+        "f98647f4eed84b07bc86e72bccd5141f"
+      ],
+      "in_memory": 1,
+      "http_attempts": 1,
+      "actual_executions": 1
+    },
+    "kill_exit": -9,
+    "after_restart": [
+      {
+        "keys": [],
+        "in_memory": 0,
+        "http_attempts": 0,
+        "actual_executions": 0
+      }
+    ],
+    "unconfirmed_lost": 1
+  },
+  "D02": {
+    "status": "FAIL_OBSERVED",
+    "before": {
+      "keys": [
+        "bcc89e2e85e041e58681b09b8f888ab6"
+      ],
+      "in_memory": 1,
+      "http_attempts": 1,
+      "actual_executions": 1
+    },
+    "kill_exit": -9,
+    "after_restart": [
+      {
+        "keys": [],
+        "in_memory": 0,
+        "http_attempts": 0,
+        "actual_executions": 0
+      }
+    ],
+    "actual_server_events": 1,
+    "actual_server_receipt": "bcc89e2e85e041e58681b09b8f888ab6",
+    "note": "Committed event but restarted client cannot reconcile receipt."
+  },
+  "D03": {
+    "status": "MISSING_RECOVERY_CAPABILITY",
+    "before": {
+      "keys": [
+        "56249ad64395482c9adabb1a054f5efc"
+      ],
+      "in_memory": 1,
+      "http_attempts": 1,
+      "actual_executions": 1
+    },
+    "kill_exit": -9,
+    "two_recovery_processes": [
+      {
+        "keys": [],
+        "in_memory": 0,
+        "http_attempts": 0,
+        "actual_executions": 0
+      },
+      {
+        "keys": [],
+        "in_memory": 0,
+        "http_attempts": 0,
+        "actual_executions": 0
+      }
+    ],
+    "note": "No durable queue or recovery claimant exists; no double-claim result inferred."
+  },
+  "D04": {
+    "status": "FAIL_OBSERVED",
+    "before": {
+      "keys": [
+        "158820ea7bfe4872ba20aff2fa6d4a67",
+        "5529c5259a6440138ba94f12c956361d",
+        "31424bde2234467dabe5d648c2b3687e",
+        "70d40db5be1a41c1b15936975424c637",
+        "1423d0283485472bac56c89b39562567",
+        "f96fcea56ac2423a840f61041860303c",
+        "aca7c7ad11ac4dae89e1cd41a161cbf8",
+        "b08fd3f904254324821a4c15f95e389c",
+        "59645471475646c18748b02918ee4ea9",
+        "0283ada802f3495780855ff1be9aeedf",
+        "6c220c946fe942118f447d7f6de56cab",
+        "603b617246aa4484b6e327e3184b56c0",
+        "7bd549ae0cf94b55bf0d7f77782ad2b2",
+        "2626d4b35dc54798817d30563083cee3",
+        "eb21983e40d1474bbe47e9a41dee34f6",
+        "90924431ec2142c2aa50254fcfa2234c",
+        "d0a106a64c2e4eed8fc6ad4d9c978ec1",
+        "127901314cd0420b93bc8e3df4f43cd2",
+        "7cb781d5d94640e897f8ed984b79c3c3",
+        "d7898c74f21e4a09b3ef25bc4eb9cd80",
+        "e4bfba61ec3647e0810eddfbbf22d5cd",
+        "c51bd4782c3f46adacc15f0350d3b314",
+        "dfab1cf097964860ac557008d05764af",
+        "2cfe792153e7464baf5dff68ca9b12ea",
+        "a986f2b86d0140f18ce131999c6f6721",
+        "60bad5a3a8a647c48572610fa83b59a7",
+        "3bbe0f7b6cfb481d825b44ffa4254efc",
+        "dbdc4b79f47e4a7395fdd8b13dcc7a5d",
+        "4cddf44a9121472ab2d12f70c100bc53",
+        "c874bf7dca734bdc814d6b92d6693806",
+        "70f099358b324730b2614b2ba74bb466",
+        "171d5f20bc734a9facc1874275ed078f",
+        null
+      ],
+      "in_memory": 32,
+      "http_attempts": 32,
+      "actual_executions": 33
+    },
+    "kill_exit": -9,
+    "after_restart": [
+      {
+        "keys": [],
+        "in_memory": 0,
+        "http_attempts": 0,
+        "actual_executions": 0
+      }
+    ],
+    "accepted_pending_lost": 32,
+    "queue_full_rejected": 1
+  },
+  "D05": {
+    "status": "PASS_CONTROL",
+    "events": 1,
+    "receipts": 1,
+    "reason": "tool receipt conflict"
+  },
+  "D06": {
+    "status": "MISSING_LOCAL_STORE",
+    "note": "No local outbox storage write to fault; ENOSPC on future queue requires candidate test."
+  },
+  "D07": {
+    "status": "NOT_APPLICABLE_LOCAL_PERSISTENCE",
+    "note": "No persistent local payload on baseline. Original transport and server evidence still accept tool output; only synthetic secret controls may be tested."
+  },
+  "D08": {
+    "status": "EXISTING_RETRY_CONTROL",
+    "note": "Run shipped test_real_hook_http_lost_ack_and_replay and test_real_outage; recovery after process death absent."
+  },
+  "D09": {
+    "status": "EXISTING_SERVER_AUTH_CONTROL",
+    "note": "Run shipped real-hook HTTP rejection tests; no local recovery mechanism to exercise revocation."
+  },
+  "D10": {
+    "status": "MISSING_LOCAL_STORE",
+    "note": "No local queue SQLite file exists; corrupt synthetic future database cannot be opened by baseline."
+  }
+}
