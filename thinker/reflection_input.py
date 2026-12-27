@@ -64,6 +64,48 @@ def configure(raw, scopes):
     return result
 
 
+def authorized_rows(owner, scope, spec, budget, event_rows):
+    """Filter the exact event records returned with an authoritative raw claim.
+
+    No second database lookup or text/ID/time inference. The Memory authority
+    has already verified ingress links and the underlying raw/event digests
+    in one snapshot; this is only the independent project/host grant check.
+    """
+    if not isinstance(owner, str) or not owner.strip() or "\x00" in owner:
+        raise ValueError("invalid reflection owner")
+    refs = _spec(spec, scope)["refs"]
+    cap = limits(budget)
+    if not isinstance(event_rows, list) or len(refs) > cap["max_items"]:
+        raise ValueError("reflection item limit exceeded")
+    allowed = set(refs)
+    rows = []
+    raw_chars = safe_chars = 0
+    for event in event_rows:
+        if not isinstance(event, dict):
+            raise ValueError("invalid reflection event")
+        event_id = event.get("id")
+        created_at = event.get("created_at")
+        role, content = event.get("role"), event.get("content")
+        if (type(event_id) is not int or event_id <= 0 or f"event:{event_id}" not in allowed
+                or event.get("user_id") != owner or type(created_at) not in (int, float)
+                or not scope["since"] <= created_at <= scope["until"]
+                or role not in ("user", "assistant") or not isinstance(content, str)
+                or "\x00" in content or not 1 <= len(content) <= _ROW_CHARS):
+            raise ValueError("invalid reflection event")
+        text = sanitize_text(content)
+        raw_chars += len(content)
+        safe_chars += len(text)
+        if (not text.strip() or len(text) > _ROW_CHARS
+                or max(raw_chars, safe_chars) > min(12000, cap["max_chars"])):
+            raise ValueError("invalid reflection text or budget")
+        rows.append({"ref": f"event:{event_id}", "role": role, "text": text,
+                     "created_at": float(created_at)})
+    if len(rows) != len(refs) or {row["ref"] for row in rows} != allowed:
+        raise ValueError("incomplete reflection batch")
+    rows.sort(key=lambda row: (row["created_at"], int(row["ref"].split(":")[1])))
+    return rows
+
+
 def read(path, owner, scope, spec, budget):
     """Read one complete snapshot. Never trim, skip or substitute events."""
     if not isinstance(owner, str) or not owner.strip() or "\x00" in owner:

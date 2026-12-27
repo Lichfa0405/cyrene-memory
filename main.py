@@ -32,6 +32,9 @@ except ImportError:  # 单文件加载时退化为顶层导入
     import private_recall
 from .data_reader import LivingMemoryReader
 from .storage import CyreneStorage, has_sections
+from .reflection_authority import ReflectionAuthority
+from .reflection_config import configured_reflection_mode
+from .legacy_reflection_effects import parse_legacy_result, embedding_inputs, apply_legacy_effects
 from .embedding_engine import EmbeddingEngine, vector_to_blob, blob_to_vector, cosine_similarity
 from .recall import recall as recall_evidence
 from .recall import is_current_progress_query, recall_tasks
@@ -65,6 +68,13 @@ class CyreneMemoryPlugin(Star):
             return
         self.reader = LivingMemoryReader(config)
         self.storage = self._open_storage()
+        # The owner-authority schema is additive. A failed initialization
+        # never restores the old unguarded reflection path.
+        self.reflection_authority = None
+        try:
+            self.reflection_authority = ReflectionAuthority(self.storage.db_path)
+        except Exception as e:
+            logger.warning(f"[Cyrene Memory] 统一反思初始化失败，反思保持关闭: {type(e).__name__}")
         self.embedder = EmbeddingEngine(config)
 
         # 影子召回：只为对照记账，默认关；Core 缺席也不影响插件启动
@@ -1302,16 +1312,12 @@ class CyreneMemoryPlugin(Star):
             pass
 
         try:
-            self.storage.append_raw_log(user_id, "user", user_text)
-            if assistant_text:
-                self.storage.append_raw_log(user_id, "assistant", assistant_text)
+            # 原始消息、事件和显式关联同事务落库；不推测历史关联。
+            ev_uid, ev_aid = self.storage.append_chat_turn(
+                user_id, session, user_text, assistant_text)
 
             # 第二层：事件流（只追加，供逐字复原）
             try:
-                ev_uid = self.storage.append_event("user", user_text, session=session, user_id=user_id)
-                ev_aid = None
-                if assistant_text:
-                    ev_aid = self.storage.append_event("assistant", assistant_text, session=session, user_id=user_id)
                 # 第四层：原文向量化（异步，不阻塞本轮回复）
                 self._spawn_event_embed(ev_uid, user_text)
                 if ev_aid:
@@ -1323,21 +1329,27 @@ class CyreneMemoryPlugin(Star):
             except Exception as ev_err:
                 logger.warning(f"[Cyrene Memory] 事件流写入失败: {ev_err}")
             
-            # 检查是否需要触发后台反思
+            # The actual legacy trigger uses the same durable Memory
+            # authority as thinker_review. The config is a local opt-in;
+            # the persisted gate is authoritative across processes.
             refl_cfg = self.config.get("reflection", {})
-            if refl_cfg.get("enabled", True):
-                trigger_count = refl_cfg.get("trigger_count", 15)
-                unreflected = self.storage.get_unreflected_l1(user_id, limit=trigger_count + 5)
-                if len(unreflected) >= trigger_count:
-                    # 批次先去重再起任务：同一用户同一批原料只跑一次
-                    batch_id, claim_state = self.storage.claim_reflection(user_id, unreflected)
-                    if batch_id:
-                        import asyncio
+            authority = getattr(self, "reflection_authority", None)
+            if authority is not None and configured_reflection_mode(refl_cfg) == "legacy":
+                mode, epoch = authority.initialize_mode(user_id, "legacy")
+                if mode == "legacy":
+                    count = refl_cfg.get("trigger_count", 15)
+                    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 1000:
+                        raise ValueError("invalid reflection trigger_count")
+                    selected = authority.select_legacy(user_id, limit=min(count + 5, 1000))
+                    if len(selected["raw_ids"]) >= count:
+                        import uuid
+                        claim = authority.claim(
+                            user_id, "legacy", epoch, uuid.uuid4().hex,
+                            selected["raw_ids"], expected_manifest=selected["manifest"],
+                        )
                         self._track(asyncio.create_task(
-                            self._run_reflection(user_id, unreflected, refl_cfg, batch_id=batch_id)
+                            self._run_reflection(user_id, [], refl_cfg, claim=claim)
                         ))
-                    else:
-                        logger.info(f"[Cyrene Memory] 反思跳过：{claim_state}")
         except Exception as e:
             logger.warning(f"[Cyrene Memory] L1 写入或反思触发失败: {e}")
 
@@ -1767,10 +1779,40 @@ class CyreneMemoryPlugin(Star):
             conn.close()
 
     # ================= 反思引擎 =================
-    async def _run_reflection(self, user_id: str, messages: list, config: dict, batch_id: str | None = None):
-        """后台异步反思任务"""
-        logger.info(f"[Cyrene Memory] 启动后台反思, 用户={user_id}, 消息数={len(messages)}")
-        
+    async def _run_reflection(self, user_id: str, messages: list, config: dict,
+                              batch_id: str | None = None, *, claim=None):
+        """Legacy worker; unbound historical calls are deliberately denied."""
+        authority = getattr(self, "reflection_authority", None)
+        if (authority is None or not isinstance(claim, dict)
+                or claim.get("owner") != user_id or claim.get("mode") != "legacy"):
+            logger.warning("[Cyrene Memory] 拒绝无统一原料租约的旧反思")
+            return
+        try:
+            # A duplicate dispatch raises; never reuse the supplied messages.
+            # If mark_dispatched failed, do not HOLD another active worker.
+            claim = authority.mark_dispatched(claim)
+        except Exception as e:
+            logger.warning(f"[Cyrene Memory] 反思领取/派发校验失败: {type(e).__name__}")
+            return
+        try:
+            messages = claim["materials"]
+            await CyreneMemoryPlugin._run_claimed_reflection(self, user_id, messages, config, authority, claim)
+        except BaseException as e:
+            # Process death leaves the dispatched reservation unresolved;
+            # ordinary exception/cancellation explicitly records HOLD.
+            try:
+                authority.hold(claim, f"legacy_{type(e).__name__}")
+            except Exception:
+                logger.warning("[Cyrene Memory] 未能记录旧反思 HOLD；保留原料租约")
+            if isinstance(e, asyncio.CancelledError) or not isinstance(e, Exception):
+                raise
+            logger.warning(f"[Cyrene Memory] 旧反思未提交: {type(e).__name__}")
+
+    async def _run_claimed_reflection(self, user_id, messages, config, authority, claim):
+        """Build prompts only from the authoritative raw manifest."""
+        claim = authority.check(claim)
+        messages = claim["materials"]
+        logger.info(f"[Cyrene Memory] 启动已领取的后台反思, 消息数={len(messages)}")
         text_dump = "\n".join([f"{m['role']}: {m['content']}" for m in messages])
         # 把现有 L0 键名喂给模型：否则它看不见已有事实，必然重复写入
         try:
@@ -1849,7 +1891,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
   "l0": [{{"category": "environment/preference/identity", "key": "简短键名", "value": "具体事实"}}],
   "l2": [{{"content": "事件描述", "sentiment": "positive/negative/neutral", "importance": 0.6}}]
 }}
-没有内容就返回空数组 [].
+没有内容就返回 {{"l0": [], "l2": []}}，不要省略字段。
 
 对话记录：
 {text_dump}
@@ -1858,162 +1900,42 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         fallback = config.get("fallback_provider_id", "")
         max_retries = config.get("max_retries", 3)
 
-        result_text = await self._call_llm_with_retry(prompt, primary, fallback, max_retries)
-        if not result_text:
-            logger.error("[Cyrene Memory] 反思失败，无法获取模型输出")
-            return
+        # Revalidation precedes every provider/embedding request. The
+        # transaction revalidates again before writing any durable effects.
+        def fence():
+            authority.check(claim)
 
-        # 解析 JSON 并写入
-        import json, re
-        try:
-            # 提取 JSON 块
-            match = re.search(r'\{.*\}', result_text, re.DOTALL)
-            if match:
-                data = json.loads(match.group(0))
-                if "l0" in data:
-                    for item in data["l0"][:3]:
-                        _k = item.get("key", "未知")
-                        _v = item.get("value", "")
-                        _c = item.get("category", "preference")
-                        # category 白名单：只认四类。脏值（如 "preference/quality"）先尝试归一化，
-                        # 归不了的直接丢弃——宁可不写，也不能让非法类别污染 L0。
-                        if _c not in ("environment", "preference", "identity", "relationship"):
-                            _low = str(_c).lower()
-                            if "pref" in _low:
-                                _c = "preference"
-                            elif "ident" in _low:
-                                _c = "identity"
-                            elif "env" in _low:
-                                _c = "environment"
-                            elif "relat" in _low:
-                                _c = "relationship"
-                            else:
-                                logger.info(f"[反思] 非法 category({_c})，已丢弃: {_k}")
-                                continue
-                        # 双保险：prompt 之外再兜一层，拦掉明显的操作流水账
-                        if re.search(r'(结果|本次|这次|进度|覆盖率|总结|完成情况)', _k) or \
-                           re.search(r'覆盖率\s*\d+\s*%|\d+\s*条\s*/?\s*\d+\s*字', _v):
-                            logger.info(f"[反思] 疑似流水账，已丢弃: {_k} = {_v[:20]}")
-                            continue
-                        # 硬性拦截：改用与工具路径同一套分类上限，避免同一事实因来源不同而分层不一
-                        _lim = {"environment": 120, "identity": 300, "preference": 300,
-                                "relationship": 300, "taboo": 200}.get(_c, 200)
-                        if len(_v) > _lim or _v.count("\n") >= 2:
-                            _rid = self.storage.upsert_l1_working(user_id, _k, _v)
-                            self._spawn_l1_embed(_rid, _k, _v)
-                            logger.info(f"[反思] 超 L0 上限（{_c} 限 {_lim} 字，实际 {len(_v)} 字），已降级至 L1: {_k}")
-                        else:
-                            self.storage.upsert_l0(user_id, _c, _k, _v)
-                if "l2" in data:
-                    _pending_l2 = []   # 本批已写入条目，用于批内自去重（它们尚未入库，查不到）
-                    for item in data["l2"][:5]:
-                        _c2 = (item.get("content") or "").strip()
-                        if not _c2:
-                            continue
-                        try:
-                            _imp2 = max(0.0, min(1.0, float(item.get("importance", 0.5))))
-                        except Exception:
-                            _imp2 = 0.5
-                        # 向量只算一次：查重、入库、批内比对都用它
-                        _vec2 = None
-                        if getattr(self, 'embedder', None) and getattr(self.embedder, 'enabled', False):
-                            try:
-                                _vec2 = await self.embedder.get_embedding(_c2)
-                            except Exception as e:
-                                logger.warning(f"[Cyrene Memory] 反思 L2 向量化失败: {e}")
-                        _dup2 = None
-                        if _vec2:
-                            # ① 与库中既有 L2 比对
-                            try:
-                                _dup2 = await self._find_duplicate_l2(user_id, _c2, precomputed_vec=_vec2)
-                            except Exception as e:
-                                logger.warning(f"[Cyrene Memory] 反思 L2 查重异常，按新增处理: {e}")
-                            # ② 与本批已接受的条目比对
-                            if not _dup2 and _pending_l2:
-                                for _p in _pending_l2:
-                                    _s = cosine_similarity(_p["vec"], _vec2)
-                                    if _s >= 0.80:
-                                        _dup2 = {"id": _p["id"], "content": _p["content"], "score": _s}
-                                        break
-                        if _dup2:
-                            self.storage.merge_l2_duplicate(_dup2["id"], _imp2)
-                            logger.info(
-                                f"[Cyrene Memory] L2 去重合并 score={_dup2['score']:.3f} 并入#{_dup2['id']} "
-                                f"| 来源=反思 | 新: {_c2[:36]} | 原: {_dup2['content'][:36]}"
-                            )
-                            continue
-                        _rid2 = self.storage.append_l2(
-                            user_id, _c2,
-                            importance=_imp2,
-                            sentiment=item.get("sentiment", "neutral")
-                        )
-                        if _rid2:
-                            if _vec2:
-                                self.storage.save_embedding(_rid2, 'l2', vector_to_blob(_vec2))
-                                _pending_l2.append({"id": _rid2, "content": _c2, "vec": _vec2})
-                            else:
-                                self._spawn_l2_embed(_rid2, _c2)
-                logger.info(f"[Cyrene Memory] 反思完成: L0 写入 {len(data.get('l0', []))} 条, L2 写入 {len(data.get('l2', []))} 条")
-                
-            # 标记已反思
-            _ids = [m['id'] for m in messages]
-            if batch_id:
+        fence()
+        result_text = await self._call_llm_with_retry(
+            prompt, primary, fallback, max_retries, fence=fence)
+        fence()
+        plan = parse_legacy_result(result_text)
+        vectors = {}
+        if getattr(self, "embedder", None) and getattr(self.embedder, "enabled", False):
+            for key, text in embedding_inputs(plan):
+                fence()
                 try:
-                    self.storage.commit_reflection(batch_id, _ids, user_id)
-                except Exception as e:
-                    logger.warning(f"[Cyrene Memory] 反思批次提交失败，原料保持未标记: {e}")
-                    self.storage.set_reflection_state(batch_id, "failed", str(e))
-            else:
-                self.storage.mark_l1_reflected(_ids)
-            
-            # 归档清理逻辑
-            import sqlite3, json, os, zipfile, time
-            conn = self.storage._conn()
-            conn.row_factory = sqlite3.Row
-            try:
-                # l1_working 表没有 is_reflected 列（只有 id/user_id/key/value/updated_at），
-                # 原 SQL 必然抛 no such column 并被外层吞掉。改为按活跃度归档：
-                # 超过 7 天未更新、且已跌出最近 50 条的条目才切片打包。
-                cutoff = time.time() - 7 * 86400
-                rows = conn.execute("""
-                    SELECT * FROM l1_working AS t
-                    WHERE t.updated_at < ?
-                    AND t.id NOT IN (
-                        SELECT x.id FROM l1_working AS x
-                        WHERE x.user_id = t.user_id
-                        ORDER BY x.updated_at DESC LIMIT 50
-                    )
-                """, (cutoff,)).fetchall()
-                
-                if rows:
-                    archive_dir = os.path.join(os.path.dirname(self.storage.db_path), "archives")
-                    os.makedirs(archive_dir, exist_ok=True)
-                    date_str = time.strftime("%Y%m%d_%H%M%S")
-                    jsonl_path = os.path.join(archive_dir, f"l1_archive_{date_str}.jsonl")
-                    zip_path = os.path.join(archive_dir, f"l1_archive_{date_str}.zip")
-                    
-                    with open(jsonl_path, "w", encoding="utf-8") as f_json:
-                        for r in rows:
-                            f_json.write(json.dumps(dict(r), ensure_ascii=False) + "\n")
-                    
-                    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-                        zipf.write(jsonl_path, os.path.basename(jsonl_path))
-                    
-                    os.remove(jsonl_path)
-                    
-                    ids_to_delete = [str(r["id"]) for r in rows]
-                    conn.execute(f"DELETE FROM l1_working WHERE id IN ({','.join(ids_to_delete)})")
-                    conn.execute(f"DELETE FROM embeddings WHERE record_type='l1' AND record_id IN ({','.join(ids_to_delete)})")
-                    conn.commit()
-                    logger.info(f"[Cyrene Memory] 已归档并清理 {len(rows)} 条 L1 数据至 {zip_path}")
-            except Exception as e:
-                logger.warning(f"[Cyrene Memory] L1 归档失败: {e}")
-            finally:
-                conn.close()
-        except Exception as e:
-            logger.error(f"[Cyrene Memory] 解析反思结果失败: {e}, 原始输出: {result_text}")
+                    vector = await self.embedder.get_embedding(text)
+                    if vector and all(math.isfinite(x) for x in vector):
+                        vectors[key] = vector
+                except Exception:
+                    logger.warning("[Cyrene Memory] 反思向量准备失败，保留无向量效果")
+                fence()
 
-    async def _call_llm_with_retry(self, prompt: str, primary: str, fallback: str, max_retries: int):
+        # A callback performs only local SQL on the authority's connection,
+        # with no await/network/secondary commit. On any failure SQLite rolls
+        # back all effects, raw marks and receipt together.
+        import hashlib
+        authority.commit_legacy(
+            claim, apply_effects=lambda conn: apply_legacy_effects(conn, user_id, plan, vectors),
+            result_digest=hashlib.sha256(result_text.encode("utf-8")).hexdigest(),
+        )
+        logger.info(f"[Cyrene Memory] 旧反思原子提交: L0 {len(plan['l0'])}, L1 {len(plan['l1'])}, L2 {len(plan['l2'])}")
+        # L1 archive/ZIP housekeeping previously ran here on unrelated rows
+        # outside the reflection receipt. It is intentionally not part of a
+        # reflection transaction; no implicit archive/delete follows it.
+
+    async def _call_llm_with_retry(self, prompt: str, primary: str, fallback: str, max_retries: int, *, fence=None):
         """带重试和回退的模型调用。
         限流 / 超时 / 服务端不可用属于不可恢复错误，立即切下一个 provider，不做无谓等待。
         """
@@ -2047,6 +1969,8 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
             except Exception:
                 pid = "unknown"
             for attempt in range(max_retries):
+                if fence is not None:
+                    fence()
                 try:
                     resp = await asyncio.wait_for(provider.text_chat(prompt=prompt), timeout=CALL_TIMEOUT)
                     if resp and resp.completion_text:

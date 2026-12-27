@@ -4,6 +4,8 @@ import time
 import sqlite3
 import difflib
 import unicodedata
+import hashlib
+import json
 
 try:
     from astrbot.api import logger
@@ -121,6 +123,114 @@ def has_sections(text):
     """文本里是否已经有可识别的分段标签。"""
     sections, _ = _split_sections(text or "")
     return bool(sections)
+
+
+# Trusted raw/event identity is created only on the live chat write boundary.
+# Existing raw IDs, event IDs, content and timestamps are never used to infer a
+# relationship. The independent tables intentionally have different namespaces.
+def _ensure_raw_event_links(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS reflection_raw_event_links (
+            raw_id INTEGER PRIMARY KEY,
+            event_id INTEGER NOT NULL UNIQUE,
+            owner TEXT NOT NULL,
+            raw_sha256 TEXT NOT NULL,
+            event_sha256 TEXT NOT NULL
+        )
+    """)
+
+
+def _source_sha256(row, *, raw=False):
+    # Canonical fields stay stable across unrelated additive migrations.
+    # Mutable consumption flag is not part of the original source identity.
+    fields = (("id", "user_id", "role", "content", "created_at", "expires_at") if raw else
+              ("id", "session", "user_id", "kind", "role", "content", "sha256",
+               "ref", "source", "created_at"))
+    data = {key: row[key] for key in fields}
+    return hashlib.sha256(json.dumps(
+        data, ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+    ).encode("ascii")).hexdigest()
+
+
+def resolve_reflection_raw_ids(conn, owner, event_ids):
+    """Resolve only explicit live links, revalidating both original rows.
+
+    The caller must hold a consistent read/write transaction. Missing link or
+    source (including archived raw), source drift, wrong owner and duplicate
+    input all fail closed; no fallback to numeric/text/time matching.
+    """
+    if not isinstance(owner, str) or not owner.strip():
+        raise ValueError("invalid reflection owner")
+    ids = list(event_ids)
+    if (not ids or any(type(i) is not int or i <= 0 for i in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("invalid reflection event ids")
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reflection_raw_event_links'"
+    ).fetchone():
+        raise ValueError("unlinked reflection event")
+    raw_ids = []
+    for event_id in ids:
+        link = conn.execute(
+            "SELECT * FROM reflection_raw_event_links WHERE event_id=? AND owner=?",
+            (event_id, owner),
+        ).fetchone()
+        if link is None:
+            raise ValueError("unlinked reflection event")
+        raw = conn.execute("SELECT * FROM raw_logs WHERE id=? AND user_id=?",
+                           (link["raw_id"], owner)).fetchone()
+        event = conn.execute("SELECT * FROM event_stream WHERE id=? AND user_id=?",
+                             (event_id, owner)).fetchone()
+        if (raw is None or event is None
+                or _source_sha256(raw, raw=True) != link["raw_sha256"]
+                or _source_sha256(event) != link["event_sha256"]
+                or event["kind"] != "chat" or event["source"] != "live"
+                or raw["role"] != event["role"] or raw["content"] != event["content"]
+                or raw["role"] not in ("user", "assistant")):
+            raise ValueError("reflection source changed or missing")
+        raw_ids.append(int(link["raw_id"]))
+    return raw_ids
+
+
+def _unified_reflection_initialized(conn):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reflection_source_items'"
+    ).fetchone() is not None
+
+
+def _guard_old_reflection_api(conn):
+    if _unified_reflection_initialized(conn):
+        raise RuntimeError("legacy reflection API disabled by unified reflection authority")
+
+
+def _archive_raw_filter(conn):
+    # Review/hold/unknown/inflight raw inputs cannot disappear underneath
+    # reflection. Keep durable occupancy/link records after consumed raw is
+    # archived. Before authority migration catches up, old unresolved batches
+    # must still pin the raw IDs they explicitly listed.
+    result = ""
+    if _unified_reflection_initialized(conn):
+        result += (" AND NOT EXISTS (SELECT 1 FROM reflection_source_items AS src "
+                   "WHERE src.raw_id=raw_logs.id AND src.state!='consumed')")
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reflection_batches'"
+    ).fetchone():
+        for (manifest,) in conn.execute("SELECT raw_ids FROM reflection_batches"):
+            # Old writers stored exact comma-separated positive integers.
+            # A malformed manifest is not reconstructible. Refuse destructive
+            # archival globally until an operator reconciles the ledger.
+            if (not isinstance(manifest, str)
+                    or not re.fullmatch(r"[1-9][0-9]*(?:,[1-9][0-9]*)*", manifest)):
+                return " AND 0"
+            ids = manifest.split(",")
+            if (len(set(ids)) != len(ids)
+                    or any(len(i) > 19 or int(i) > 9223372036854775807 for i in ids)):
+                return " AND 0"
+        result += (" AND NOT EXISTS (SELECT 1 FROM reflection_batches AS old "
+                   "WHERE instr(',' || old.raw_ids || ',', ',' || raw_logs.id || ',')>0 "
+                   "AND (old.state!='committed' OR old.user_id!=raw_logs.user_id "
+                   "OR COALESCE(raw_logs.is_reflected,0)!=1))")
+    return result
 
 
 class CyreneStorage:
@@ -450,6 +560,70 @@ class CyreneStorage:
         finally:
             conn.close()
 
+    def append_chat_turn(self, user_id: str, session: str, user_text: str,
+                         assistant_text: str = "", ttl_days: float = 7.0):
+        """Trusted ingress: append both original messages, events and explicit
+        links together. The caller already checked chat/sender/wake eligibility.
+
+        Return event IDs for embedding/extraction. If any insert fails, none of
+        the turn is visible. Archive only after commit; don't infer old links.
+        """
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("missing user identity")
+        if not isinstance(user_text, str) or not user_text.strip():
+            raise ValueError("missing user text")
+        if not isinstance(assistant_text, str):
+            raise ValueError("invalid assistant text")
+        now = time.time()
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _ensure_raw_event_links(conn)
+            event_ids = []
+            messages = [("user", user_text)]
+            if assistant_text:
+                messages.append(("assistant", assistant_text))
+            for role, content in messages:
+                raw_id = conn.execute(
+                    "INSERT INTO raw_logs (user_id, role, content, created_at, expires_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (user_id, role, content, now, now + ttl_days * 86400),
+                ).lastrowid
+                event_id = conn.execute(
+                    "INSERT INTO event_stream"
+                    " (session,user_id,kind,role,content,sha256,ref,source,created_at)"
+                    " VALUES (?,?,'chat',?,?,?,NULL,'live',?)",
+                    (session or "", user_id, role, content,
+                     hashlib.sha256(content.encode("utf-8", "ignore")).hexdigest(), now),
+                ).lastrowid
+                raw = conn.execute("SELECT * FROM raw_logs WHERE id=?", (raw_id,)).fetchone()
+                evt = conn.execute("SELECT * FROM event_stream WHERE id=?", (event_id,)).fetchone()
+                conn.execute(
+                    "INSERT INTO reflection_raw_event_links"
+                    " (raw_id,event_id,owner,raw_sha256,event_sha256) VALUES(?,?,?,?,?)",
+                    (raw_id, event_id, user_id, _source_sha256(raw, raw=True),
+                     _source_sha256(evt)),
+                )
+                event_ids.append(event_id)
+            conn.commit()
+            count = conn.execute("SELECT COUNT(*) FROM raw_logs").fetchone()[0]
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        if count >= 100:
+            self._archive_l1_batch()
+        return event_ids[0], event_ids[1] if len(event_ids) == 2 else None
+
+    def resolve_reflection_raw_ids(self, owner, event_ids):
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN")
+            return resolve_reflection_raw_ids(conn, owner, event_ids)
+        finally:
+            conn.close()
+
     def _archive_l1_batch(self):
         """按用户切片归档。先落 candidate、再原子写 ZIP、最后单事务删除。
 
@@ -497,15 +671,16 @@ class CyreneStorage:
         conn.row_factory = sqlite3.Row
         try:
             self._ensure_archive_table(conn)
+            raw_filter = _archive_raw_filter(conn)
             rows = conn.execute(
-                "SELECT * FROM raw_logs WHERE user_id = ? AND is_reflected = 1 "
-                "ORDER BY created_at ASC LIMIT 50", (user_id,)
+                "SELECT * FROM raw_logs WHERE user_id = ? AND is_reflected = 1"
+                + raw_filter + " ORDER BY created_at ASC,id ASC LIMIT 50", (user_id,)
             ).fetchall()
             if not rows:
                 grace_cutoff = time.time() - 30 * 86400
                 rows = conn.execute(
-                    "SELECT * FROM raw_logs WHERE user_id = ? AND created_at < ? "
-                    "ORDER BY created_at ASC LIMIT 50", (user_id, grace_cutoff)
+                    "SELECT * FROM raw_logs WHERE user_id = ? AND created_at < ?"
+                    + raw_filter + " ORDER BY created_at ASC,id ASC LIMIT 50", (user_id, grace_cutoff)
                 ).fetchall()
             if not rows:
                 return "empty"
@@ -549,8 +724,20 @@ class CyreneStorage:
             placeholders = ",".join("?" * len(ids))
             conn.execute("BEGIN IMMEDIATE")
             try:
+                # Recheck pin and original bytes at the destructive boundary.
+                # A claimant may have reserved raw after ZIP was prepared.
+                raw_filter = _archive_raw_filter(conn)
+                current = conn.execute(
+                    f"SELECT * FROM raw_logs WHERE id IN ({placeholders}) AND user_id = ?"
+                    + raw_filter + " ORDER BY created_at ASC,id ASC", ids + [user_id]
+                ).fetchall()
+                if (len(current) != len(ids) or
+                        hashlib.sha256(json.dumps([dict(r) for r in current],
+                            ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest() != payload):
+                    raise RuntimeError("archive source changed or owned by reflection")
                 cur = conn.execute(
-                    f"DELETE FROM raw_logs WHERE id IN ({placeholders}) AND user_id = ?", ids + [user_id]
+                    f"DELETE FROM raw_logs WHERE id IN ({placeholders}) AND user_id = ?"
+                    + raw_filter, ids + [user_id]
                 )
                 if cur.rowcount != len(ids):
                     raise RuntimeError(f"删除行数不符: {cur.rowcount}/{len(ids)}")
@@ -737,6 +924,8 @@ class CyreneStorage:
         conn = self._conn()
         try:
             self._ensure_reflection_table(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            _guard_old_reflection_api(conn)
             now = time.time()
             # 清扫超时未收尾的批次，避免一次崩溃永久堵死该用户
             conn.execute(
@@ -776,6 +965,8 @@ class CyreneStorage:
         conn = self._conn()
         try:
             self._ensure_reflection_table(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            _guard_old_reflection_api(conn)
             conn.execute(
                 "UPDATE reflection_batches SET state=?, error=?, updated_at=? WHERE batch_id=?",
                 (state, error, time.time(), batch_id),
@@ -795,6 +986,7 @@ class CyreneStorage:
             placeholders = ",".join("?" * len(raw_ids))
             conn.execute("BEGIN IMMEDIATE")
             try:
+                _guard_old_reflection_api(conn)
                 cur = conn.execute(
                     f"UPDATE raw_logs SET is_reflected = 1 "
                     f"WHERE id IN ({placeholders}) AND user_id = ?", list(raw_ids) + [user_id]
@@ -817,6 +1009,8 @@ class CyreneStorage:
         if not ids: return
         conn = self._conn()
         try:
+            conn.execute("BEGIN IMMEDIATE")
+            _guard_old_reflection_api(conn)
             placeholders = ','.join('?' * len(ids))
             conn.execute(f"UPDATE raw_logs SET is_reflected = 1 WHERE id IN ({placeholders})", ids)
             conn.commit()

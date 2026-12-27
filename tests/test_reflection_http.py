@@ -10,6 +10,8 @@ from threading import Thread
 import pytest
 from test_r2101_execution import OWNER
 from test_reflection_flow import config
+from unittest.mock import patch
+from storage import CyreneStorage
 
 
 @pytest.mark.parametrize("legacy", [True, False])
@@ -21,7 +23,7 @@ def test_authenticated_reflect(tmp_path, monkeypatch, legacy):
     monkeypatch.delenv("CYRENE_MODEL_API_KEY", raising=False)
     cfg = {"owner_user_id": OWNER,
            "models": {"default": {"model": "fixture", "base_url": "http://127.0.0.1:1/v1"}},
-           "memory": {"reflection": {"enabled": legacy}, "embedding": {"enabled": False},
+           "memory": {"reflection": {"enabled": legacy, "mode": "legacy" if legacy else "thinker_review"}, "embedding": {"enabled": False},
                       "memory_injection": {"enabled": False}, "core_shadow_enable": False,
                       "core_recall_pilot_enable": False},
            "astrbot_bridge": {"enabled": True, "platform_id": "fixture", "sender_id": OWNER},
@@ -47,9 +49,9 @@ def test_authenticated_reflect(tmp_path, monkeypatch, legacy):
         scheduler = chat.thinker.scheduler
         prefix = PAGE_API_PREFIX + "/thinker_"
         try:
-            with closing(sqlite3.connect(tmp_path / "cyrene_memory.db")) as db:
-                db.execute("INSERT INTO event_stream(id,user_id,role,content,created_at) VALUES(1,?,'user','blue',5)", (OWNER,))
-                db.commit()
+            store = CyreneStorage(str(tmp_path / "cyrene_memory.db"))
+            with patch("storage.time.time", return_value=5):
+                assert store.append_chat_turn(OWNER, "synthetic", "blue")[0] == 1
             with LocalHTTPServer(0, chat) as server:
                 def send(path, body, token):
                     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}

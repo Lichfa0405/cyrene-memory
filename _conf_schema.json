@@ -121,12 +121,17 @@
   },
   "reflection": {
     "type": "object",
-    "description": "后台反思总结；说明见 README「配置」「反思器」",
+    "description": "后台反思模式；默认关闭，旧 enabled 仅在 mode 留空时兼容。实际领取还需 Memory 持久模式和代次授权。",
     "items": {
+      "mode": {
+        "type": "string",
+        "default": "",
+        "description": "反思模式：off / legacy / thinker_review；留空兼容旧 enabled（未启用则 off）。修改已初始化模式需先停服务、核对账本并显式切换。"
+      },
       "enabled": {
         "type": "bool",
-        "default": true,
-        "description": "是否启用后台反思"
+        "default": false,
+        "description": "旧版后台反思开关，仅 mode 留空时有效；true 请求 legacy"
       },
       "trigger_count": {
         "type": "int",
