@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 from contextvars import ContextVar
 from pathlib import Path
@@ -17,6 +18,7 @@ from .main import CyreneMemoryPlugin
 from .page_api import PAGE_API_PREFIX
 from .pilot_bridge import progress_bridge_response
 from .remote_memory import bridge_token
+from .reflection_config import configured_reflection_mode, old_thinker_reflection_enabled
 from .standalone_host import (
     NAMESPACE,
     AstrMessageEvent,
@@ -28,6 +30,7 @@ from .standalone_model import ChatModel, ModelError
 from .storage import CyreneStorage
 
 _SESSION = re.compile(r"[a-f0-9]{32}")
+_LOG = logging.getLogger(__name__)
 _TOOL_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 
@@ -164,7 +167,18 @@ class LocalChat:
         core_db = _local_file(data_dir, "core.db")
         config["core_shadow_db"] = str(core_db)
         config["embedding"] = {"enabled": False, **config.get("embedding", {})}
-        config["reflection"] = {"enabled": False, **config.get("reflection", {})}
+        # Normalize old explicit flags without granting authority. A new DB
+        # begins off; explicit persisted configuration is only an initial seed.
+        opts = settings.get("thinker")
+        reflection_settings = config.get("reflection", {})
+        reflection_mode = configured_reflection_mode(
+            reflection_settings, thinker_enabled=old_thinker_reflection_enabled(opts)
+        )
+        config["reflection"] = {
+            **(reflection_settings if isinstance(reflection_settings, dict) else {}),
+            "mode": reflection_mode,
+            "enabled": reflection_mode == "legacy",
+        }
         living_db = _local_file(data_dir, "livingmemory.db")
         config["livingmemory_compat"] = {
             **config.get("livingmemory_compat", {}),
@@ -187,6 +201,23 @@ class LocalChat:
         )
         if self.plugin.commitments is None:
             raise RuntimeError("承诺模块启动失败，请检查 Core 安装和本地数据目录。")
+        # Memory is the single owner of mode and source reservations. Startup
+        # may create a missing owner row, never overwrite another host's mode.
+        # A mismatch or unavailable ledger disables reflection, not normal chat.
+        authority = getattr(self.plugin, "reflection_authority", None)
+        self.reflection_mode = "off"
+        if authority is not None:
+            try:
+                stored_mode, _epoch = authority.initialize_mode(self.actor, reflection_mode)
+                if stored_mode == reflection_mode:
+                    self.reflection_mode = reflection_mode
+                else:
+                    _LOG.warning("反思配置与持久模式不一致，本进程保持反思关闭")
+            except Exception:
+                # Avoid exposing paths / raw database errors in host logs.
+                _LOG.warning("反思原料账本不可用，本进程保持反思关闭")
+        config["reflection"]["enabled"] = self.reflection_mode == "legacy"
+        config["reflection"]["mode"] = self.reflection_mode
         self.everos_adapter = None
         adapter_settings = settings.get("everos_adapter") or {}
         if adapter_settings.get("enabled", False):
@@ -245,10 +276,15 @@ class LocalChat:
         self.lock = asyncio.Lock()
         self.chat_lock = asyncio.Lock()
         self.thinker = None
-        opts = settings.get("thinker")
         if isinstance(opts, dict) and opts.get("enabled") is True:
             from .thinker import build
-            self.thinker = build(data_dir, self.actor, opts, models, factory=ChatModel)
+            review_authority = authority if self.reflection_mode == "thinker_review" else None
+            if review_authority is None:
+                opts = {**opts, "reflection": {}}
+            self.thinker = build(
+                data_dir, self.actor, opts, models, factory=ChatModel,
+                reflection_authority=review_authority,
+            )
 
     def start(self):
         """Start optional service-owned background workers."""

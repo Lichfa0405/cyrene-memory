@@ -1,0 +1,1 @@
+PASS process os._exit(77) after actual INSERT effect; reopened snapshot identical, explicit apply once, lost ACK retry exactly same receipt, unrelated third raw untouched

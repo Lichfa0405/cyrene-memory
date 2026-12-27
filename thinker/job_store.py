@@ -7,6 +7,7 @@ cannot distinguish a sent request from the small pre-send crash window.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -17,6 +18,8 @@ from uuid import uuid4
 from .privacy import sanitize_payload, sanitize_text
 from .memory_access import validate_scope
 from .archive import _TERMINAL
+
+LOG = logging.getLogger(__name__)
 
 _JOB_END = frozenset(_TERMINAL) | {"review"}
 _ACTIVE = ("running", "cancelling")
@@ -61,6 +64,8 @@ class JobStore:
         if type(queue_limit) is not int or not 1 <= queue_limit <= 1000:
             raise ValueError("invalid queue limit")
         self.plans_enabled = False
+        self.reflection_enabled = False
+        self.reflection_authority = None
         self.archive, self.owner, self.queue_limit, self.clock = archive, archive.owner, queue_limit, clock
         with archive.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -117,8 +122,8 @@ class JobStore:
     def _queued_count(self, db):
         # Disabled plans are parked, never consume manual queue capacity.
         return db.execute("""SELECT count(*) FROM thinker_jobs WHERE owner=? AND status='queued'
-                             AND (source='panel' OR (source='schedule' AND ?))""",
-                          (self.owner, self.plans_enabled)).fetchone()[0]
+                             AND (source='panel' OR (source='schedule' AND ?) OR (source='reflection' AND ?))""",
+                          (self.owner, self.plans_enabled, self.reflection_enabled)).fetchone()[0]
 
     def submit(self, request_id, payload, fingerprint, timeout, priority=0,
                source="panel", job_type="think"):
@@ -149,6 +154,54 @@ class JobStore:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
             return self._insert(db, request_id, fingerprint, encoded, timeout, source, job_type, priority)
+
+    def submit_reflection(self, payload):
+        """First reserve raw sources in Memory, then persist the queued job.
+
+        No SQLite transaction spans a model call. The two local databases
+        are not an atomic distributed transaction: a crash between the claim
+        and the job INSERT keeps the Memory reservation, never frees it or
+        writes any fact. The same explicit request may recover a pre-send
+        claim while its lease is live; uncertain/expired work is HOLD.
+        """
+        authority = self.reflection_authority
+        if not self.reflection_enabled or authority is None:
+            raise ValueError("反思已关闭")
+        descriptor = payload["reflection"]
+        if descriptor.get("version") != 2:
+            raise ValueError("旧反思作业未绑定原料")
+        if authority.get_mode(self.owner) != ("thinker_review", descriptor["mode_epoch"]):
+            raise ValueError("反思模式已变化")
+        encoded = _dump(payload)
+        with self.archive.connect() as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT 1 FROM thinker_jobs WHERE owner=? AND request_id=?",
+                               (self.owner, payload["request_id"])).fetchone()
+            if prior:
+                # Existing identical job is a receipt lookup, not a second
+                # material claim or a new execution of a completed request.
+                return self._insert(db, payload["request_id"], payload["fingerprint"],
+                                    encoded, payload["timeout"], "reflection", "reflect", 0)
+            conflict = db.execute("""SELECT 1 FROM thinker_jobs j,
+                json_each(j.payload, '$.reflection.refs') refs
+                WHERE j.owner=? AND j.source='reflection' AND j.request_id<>?
+                AND refs.value IN (SELECT value FROM json_each(?)) LIMIT 1""",
+                (self.owner, payload["request_id"], _dump(descriptor["refs"]))).fetchone()
+            if conflict:
+                raise ValueError("材料已归入其他反思批次")
+            if self._queued_count(db) >= self.queue_limit:
+                raise ValueError("queue full")
+            claim = authority.claim(self.owner, "thinker_review", descriptor["mode_epoch"],
+                                    payload["request_id"], descriptor["raw_ids"],
+                                    event_ids=[int(ref.split(":")[1]) for ref in descriptor["refs"]],
+                                    expected_manifest=descriptor["manifest"], ttl=600)
+            if claim["manifest"] != descriptor["manifest"] or claim["raw_ids"] != descriptor["raw_ids"]:
+                raise ValueError("反思原料领取不一致")
+            # Token and raw material text stay in the Memory authority, not
+            # in the job payload, public status, archive or model request.
+            return self._insert(db, payload["request_id"], payload["fingerprint"],
+                                encoded, payload["timeout"], "reflection", "reflect", 0)
 
     def _insert(self, db, request_id, fingerprint, encoded, timeout, source, job_type, priority):
         """Caller owns an IMMEDIATE transaction and supplies a validated frozen job."""
@@ -205,6 +258,19 @@ class JobStore:
             raise ValueError("associated archive missing")
         return row[0]
 
+    def _hold_reflection(self, row, reason):
+        if row["source"] != "reflection" or self.reflection_authority is None:
+            return
+        try:
+            claim = self.reflection_authority.get_claim(self.owner, row["request_id"])
+            self.reflection_authority.hold(claim, reason)
+        except ValueError:
+            # Already stale, terminal or from a pre-02 archive. Never release
+            # a reservation just to make the thinker queue finish.
+            return
+        except (OSError, sqlite3.Error):
+            LOG.warning("反思原料状态待独立核对；未释放原料占用")
+
     def _reconcile(self, db, now):
         rows = db.execute("""SELECT j.*,a.lease_until,a.may_dispatch FROM thinker_jobs j
                             JOIN thinker_job_attempts a ON a.job_id=j.job_id AND a.attempt_no=j.attempt_no
@@ -227,6 +293,8 @@ class JobStore:
             else:
                 continue
             self._end(db,row,status,reason,now)
+            if status not in ("completed", "insufficient"):
+                self._hold_reflection(row, "job_reconciled")
             count += 1
         return count
 
@@ -257,8 +325,8 @@ class JobStore:
             if len(active)>=min([concurrency]+[r[0] for r in active]):
                 return None
             row=db.execute("""SELECT * FROM thinker_jobs WHERE owner=? AND status='queued'
-                              AND (source='panel' OR (source='schedule' AND ?))
-                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,self.plans_enabled)).fetchone()
+                              AND (source='panel' OR (source='schedule' AND ?) OR (source='reflection' AND ?))
+                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,self.plans_enabled, self.reflection_enabled)).fetchone()
             if row is None:
                 return None
             key,num,run,token=row["job_id"],row["attempt_no"]+1,uuid4().hex,uuid4().hex
@@ -366,7 +434,10 @@ class JobStore:
                 db.execute("""UPDATE thinker_jobs SET status='cancelling',cancel_requested=1
                               WHERE owner=? AND job_id=?""",(self.owner,job_id))
                 self._archive_end(db,row["run_id"],"cancelled","cancelled")
-            return self._public(db,self._row(db,job_id))
+            result = self._public(db,self._row(db,job_id))
+        if result["status"] in ("cancelled", "cancelling"):
+            self._hold_reflection(row, "job_cancelled")
+        return result
 
     def retry(self,job_id,expected_attempt,confirmed):
         if confirmed is not True or type(expected_attempt) is not int:
@@ -376,6 +447,8 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             self._reconcile(db,self.clock())
             row=self._row(db,job_id)
+            if row["source"] == "reflection":
+                raise ValueError("反思原料需独立核对，禁止重新派发原作业")
             if row["source"] == "schedule" and not self.plans_enabled:
                 raise ValueError("计划未启用")
             if row["status"] not in ("review","interrupted") or row["attempt_no"]!=expected_attempt:
