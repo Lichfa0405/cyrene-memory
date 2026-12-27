@@ -248,6 +248,9 @@ class LocalChat:
         opts = settings.get("thinker")
         if isinstance(opts, dict) and opts.get("enabled") is True:
             from .thinker import build
+            # The existing reflection pipeline owns this host until explicitly disabled.
+            if config["reflection"].get("enabled") is not False:
+                opts = {**opts, "reflection": {}}
             self.thinker = build(data_dir, self.actor, opts, models, factory=ChatModel)
 
     def start(self):

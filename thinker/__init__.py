@@ -12,7 +12,7 @@ from copy import copy, deepcopy
 
 from .archive import Archive
 from .response import FOLLOWUP_INSTRUCTIONS
-from . import evidence, inference, memory_access, retrieval
+from . import evidence, inference, memory_access, retrieval, reflection, reflection_input
 from .privacy import sanitize_text, sanitize_payload
 
 LOG = logging.getLogger(__name__)
@@ -54,7 +54,10 @@ def build(directory, owner, settings, models, *, factory=None):
                           jobs_enabled=enabled)
         if enabled:
             from .jobs import Scheduler
+            thinker.reflection_batches = reflection_input.configure(
+                settings.get("reflection", {}), thinker.scopes)
             thinker.scheduler = Scheduler(thinker, scheduling)
+            thinker.scheduler.store.reflection_enabled = bool(thinker.reflection_batches)
         return thinker
     except Exception:
         LOG.warning("思考模块配置或档案不可用，保持关闭")
@@ -78,6 +81,8 @@ class Thinker:
         self.scheduler = None
         self.before_dispatch = before_dispatch
         self.dispatch_blocked = None
+        self.reflection_batches = {}
+        self.reflection_payload = None
         self.scheduled = False
         self.allow_followup = False
         self.source = directory / "cyrene_memory.db"
@@ -156,6 +161,7 @@ class Thinker:
         run_id = claim["run_id"]
         bound = store.bound_archive(key, token)
         payload = claim["payload"]
+        reflecting = claim.get("source") == "reflection"
 
         # A committed marker records a possible charge, not lasting permission.
         # Recheck after each marker (including fallback), off the event loop.
@@ -163,6 +169,8 @@ class Thinker:
 
         def dispatch_marker(_alias):
             nonlocal lease_until
+            if reflecting:
+                reflection.verify(self, payload)
             try:
                 if not store.may_dispatch(key, token):
                     return False
@@ -180,7 +188,13 @@ class Thinker:
                             system_prompt=payload["prompt"])
                 if payload["filters_supplied"]:
                     body["filters"] = payload["filters"]
-            current = self.prepare_job(body, probe=payload["probe"])
+            if reflecting:
+                if claim.get("job_type") != "reflect" or not store.reflection_enabled:
+                    raise ValueError
+                current, rows = await asyncio.to_thread(
+                    reflection.prepare, self, payload["reflection"]["batch_id"])
+            else:
+                current = self.prepare_job(body, probe=payload["probe"])
             if current != payload or claim["timeout"] != current["timeout"]:
                 raise ValueError
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -212,6 +226,11 @@ class Thinker:
         worker.scheduled = claim.get("source") == "schedule"
         worker.allow_followup = (worker.scheduled
                                  and getattr(planner, "proposals_enabled", False) is True)
+        if reflecting:
+            worker.clients = worker.clients[:1]
+            worker.reflection_payload = payload
+            worker.reflection_rows = rows
+            worker.recheck_reflection = lambda: reflection.verify(self, payload)
         worker.dispatch_blocked = dispatch_blocked
         worker.job_id = run_id
         worker.job_started = time.monotonic()
@@ -225,6 +244,15 @@ class Thinker:
             raise KeyError(name)
         if self.scheduler is not None:
             self.scheduler.start()
+            if method == "POST" and name == "reflect" and self.reflection_batches:
+                if not isinstance(data, dict) or set(data) != {"batch_id"}:
+                    raise ValueError("仅可选择已授权批次")
+                prepared, _ = await asyncio.to_thread(reflection.prepare, self, data["batch_id"])
+                if not self.scheduler.healthy or self.scheduler.closed:
+                    raise ValueError("后台调度不可用")
+                job = await self.scheduler._db(self.scheduler.store.submit_reflection, prepared)
+                self.scheduler.wake.set()
+                return job
             if name in ("jobs", "schedules", "schedule_create", "schedule_control") or name.startswith("job_"):
                 return await self.scheduler.request(method, name, params, data)
             if method == "POST" and name in ("submit", "probe"):
@@ -255,6 +283,9 @@ class Thinker:
                     job_busy, active_run_id = self.busy, self.job_id if self.busy else None
                 return {"enabled": True, "jobs_enabled": self.scheduler is not None,
                         "model": sanitize_text(self.model.model),
+                        "reflection_batches": [
+                            {"batch_id": key, "project": spec["project"], "count": len(spec["refs"])}
+                            for key, spec in self.reflection_batches.items()],
                         "system_prompt": self.prompt,
                         "fallback": sanitize_text(self.clients[1][1].model) if len(self.clients) > 1 else None,
                         "scopes": list(self.scopes), "busy": job_busy,
@@ -373,7 +404,8 @@ class Thinker:
     async def _run(self, key, scope, question, prompt, cancelled):
         attempts = self.active_attempts
         probe = scope is None
-        modern = not probe and not _legacy(scope)
+        reflecting = self.reflection_payload is not None
+        modern = not probe and not reflecting and not _legacy(scope)
         if modern and self.allow_followup:
             prompt = prompt + "\n" + FOLLOWUP_INSTRUCTIONS
         started = self.job_started or time.monotonic()
@@ -463,7 +495,10 @@ class Thinker:
         try:
             if not await update("running"):
                 return
-            if probe:
+            if reflecting:
+                rows = self.reflection_rows
+                payload = reflection.reflection_claims.messages(rows)
+            elif probe:
                 rows = []
                 payload = [{"role": "user", "content": "Reply with OK only."}]
             elif modern:
@@ -540,6 +575,14 @@ class Thinker:
                             or (message.get("content") or "").strip().upper() != "OK"):
                         raise ValueError("unexpected probe result")
                     answer = {"conclusion": "模型连接正常，已收到 OK 回复"}
+                elif reflecting:
+                    _, live = await operation(asyncio.to_thread(self.recheck_reflection))
+                    if not live:
+                        return
+                    answer = reflection.result(self, message, rows)
+                    if answer["reflection"]["outcome"] == "unknown":
+                        await update("insufficient", unknown=answer["reason"], **answer)
+                        return
                 elif not modern:
                     answer = evidence.parse(message, rows)
                     retrieval.validate_inline_refs(answer, {row["ref"] for row in answer["sources"]})

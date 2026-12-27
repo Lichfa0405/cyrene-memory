@@ -61,6 +61,7 @@ class JobStore:
         if type(queue_limit) is not int or not 1 <= queue_limit <= 1000:
             raise ValueError("invalid queue limit")
         self.plans_enabled = False
+        self.reflection_enabled = False
         self.archive, self.owner, self.queue_limit, self.clock = archive, archive.owner, queue_limit, clock
         with archive.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -117,8 +118,8 @@ class JobStore:
     def _queued_count(self, db):
         # Disabled plans are parked, never consume manual queue capacity.
         return db.execute("""SELECT count(*) FROM thinker_jobs WHERE owner=? AND status='queued'
-                             AND (source='panel' OR (source='schedule' AND ?))""",
-                          (self.owner, self.plans_enabled)).fetchone()[0]
+                             AND (source='panel' OR (source='schedule' AND ?) OR (source='reflection' AND ?))""",
+                          (self.owner, self.plans_enabled, self.reflection_enabled)).fetchone()[0]
 
     def submit(self, request_id, payload, fingerprint, timeout, priority=0,
                source="panel", job_type="think"):
@@ -149,6 +150,23 @@ class JobStore:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
             return self._insert(db, request_id, fingerprint, encoded, timeout, source, job_type, priority)
+
+    def submit_reflection(self, payload):
+        """Reserve each owner/event once, even after batch renames or restart."""
+        if not self.reflection_enabled:
+            raise ValueError("反思已关闭")
+        with self.archive.connect() as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            conflict = db.execute("""SELECT 1 FROM thinker_jobs j,
+                json_each(j.payload, '$.reflection.refs') refs
+                WHERE j.owner=? AND j.source='reflection' AND j.request_id<>?
+                AND refs.value IN (SELECT value FROM json_each(?)) LIMIT 1""",
+                (self.owner, payload["request_id"], _dump(payload["reflection"]["refs"]))).fetchone()
+            if conflict:
+                raise ValueError("材料已归入其他反思批次")
+            return self._insert(db, payload["request_id"], payload["fingerprint"],
+                                _dump(payload), payload["timeout"], "reflection", "reflect", 0)
 
     def _insert(self, db, request_id, fingerprint, encoded, timeout, source, job_type, priority):
         """Caller owns an IMMEDIATE transaction and supplies a validated frozen job."""
@@ -257,8 +275,8 @@ class JobStore:
             if len(active)>=min([concurrency]+[r[0] for r in active]):
                 return None
             row=db.execute("""SELECT * FROM thinker_jobs WHERE owner=? AND status='queued'
-                              AND (source='panel' OR (source='schedule' AND ?))
-                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,self.plans_enabled)).fetchone()
+                              AND (source='panel' OR (source='schedule' AND ?) OR (source='reflection' AND ?))
+                              ORDER BY priority DESC,created_at,rowid LIMIT 1""",(self.owner,self.plans_enabled, self.reflection_enabled)).fetchone()
             if row is None:
                 return None
             key,num,run,token=row["job_id"],row["attempt_no"]+1,uuid4().hex,uuid4().hex
@@ -376,6 +394,8 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             self._reconcile(db,self.clock())
             row=self._row(db,job_id)
+            if row["source"] == "reflection" and not self.reflection_enabled:
+                raise ValueError("反思已关闭")
             if row["source"] == "schedule" and not self.plans_enabled:
                 raise ValueError("计划未启用")
             if row["status"] not in ("review","interrupted") or row["attempt_no"]!=expected_attempt:

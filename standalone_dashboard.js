@@ -248,6 +248,16 @@ window.addEventListener('DOMContentLoaded', async () => {
   element(priority, 'option', '人工加急').value = '1';
   const note = element(form, 'p', '', 'note');
   note.setAttribute('role', 'status');
+  const reflection = element(left, 'article');
+  reflection.setAttribute('aria-label', '批次反思');
+  element(reflection, 'h2', '批次反思');
+  element(reflection, 'p', '只分析所选的已授权批次。反思结果仅候选，不会写入记忆。', 'meta');
+  const batchRow = element(reflection, 'div', null, 'line job-actions');
+  const batch = element(batchRow, 'select');
+  batch.setAttribute('aria-label', '已授权批次');
+  const reflect = element(batchRow, 'button', '提交反思');
+  const reflectionNote = element(reflection, 'p', '', 'note');
+  reflectionNote.setAttribute('role', 'status');
   const schedules = element(left, 'article', null, 'schedule');
   schedules.hidden = true;
   schedules.setAttribute('aria-label', '唤醒计划');
@@ -348,6 +358,44 @@ window.addEventListener('DOMContentLoaded', async () => {
     const d = new Date(typeof value === 'number' ? value * 1000 : value);
     return Number.isFinite(d.getTime()) ? d.toLocaleString('zh-CN', {hour12:false}) : '—';
   };
+  let reflecting = false, batchSignature = '';
+  function updateBatches() {
+    const batches = Array.isArray(config.reflection_batches) ? config.reflection_batches : [];
+    reflection.hidden = !jobsEnabled() || !batches.length;
+    const signature = JSON.stringify(batches);
+    if (batchSignature === signature) return;
+    batchSignature = signature;
+    const previous = batch.value;
+    batch.replaceChildren();
+    element(batch, 'option', '请选择批次').value = '';
+    for (const item of batches) {
+      element(batch, 'option', item.project + ' · ' + item.batch_id + ' · ' + item.count + ' 条').value = item.batch_id;
+    }
+    if (batches.some(item => item.batch_id === previous)) batch.value = previous;
+  }
+  batch.onchange = buttonState;
+  reflect.onclick = async () => {
+    const batch_id = batch.value;
+    if (reflect.disabled || reflection.hidden || !config.reflection_batches?.some(item => item.batch_id === batch_id)) return;
+    if (!confirm('提交批次「' + batch_id + '」进行反思？可能产生模型费用。')) return;
+    reflecting = true;
+    buttonState();
+    reflectionNote.textContent = '正在提交反思…';
+    try {
+      const ticket = await apiPost('page/thinker_reflect', {batch_id});
+      selectedJob = ticket.job_id;
+      jobPage = 1;
+      batch.value = '';
+      reflectionNote.textContent = '反思作业已受理 · ' + selectedJob + '，请查看作业状态。';
+    } catch {
+      reflectionNote.textContent = '提交结果未确认，请先查看作业列表。不会自动重试。';
+    } finally {
+      reflecting = false;
+      buttonState();
+      load();
+    }
+  };
+  updateBatches();
   function jobMode() {
     jobPanel.hidden = priorityControl.hidden = !jobsEnabled();
     schedules.hidden = !jobsEnabled();
@@ -364,6 +412,8 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   function buttonState() {
     jobMode();
+    batch.disabled = reflecting;
+    reflect.disabled = reflecting || reflection.hidden || !jobHealthy || !batch.value;
     probe.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy);
     stop.disabled = sending || stopping || !stoppable() || stoppedRun === stoppable();
     submit.disabled = sending || stopping || (jobsEnabled() ? !jobHealthy : config.busy) || !authScopes().includes(scope.value) || !question.value.trim() || filters() === null;
@@ -452,9 +502,31 @@ window.addEventListener('DOMContentLoaded', async () => {
       if (run.stop_reason) element(result, 'p', '检索结束：' + (stopReasons.get(run.stop_reason) || run.stop_reason), 'meta');
     }
     if (pending(run)) element(result, 'p', '可以继续聊天，稍后再查看这份档案。');
-    if (run.conclusion) element(result, 'p', '下列结论与建议为模型分析，不等同于原始记录或已核实事实。', 'meta');
+    if (run.reflection) {
+      const info = run.reflection;
+      const review = new Map([['pending','待审核'], ['hold','暂缓（有反证）'], ['not_applicable','不适用']]);
+      const kinds = new Map([['decision','决定'], ['reversal','决定变更'], ['user_report','用户自述'], ['suggestion','建议'], ['hypothesis','假设']]);
+      const outcomes = new Map([['proposed','提出候选'], ['unknown','无法判断'], ['no_change','无变化']]);
+      element(result, 'h3', '批次反思 · ' + (outcomes.get(info.outcome) || '结果未知'));
+      element(result, 'p', '仅候选，未写入记忆。', 'note');
+      element(result, 'p', info.project + ' · ' + info.batch_id + ' · 审核状态：' + (review.get(info.review_status) || info.review_status || '未知'), 'meta');
+      if (info.reason) element(result, 'p', info.reason);
+      for (const claim of info.claims || []) {
+        const row = element(result, 'section', null, 'trace-row');
+        element(row, 'h3', '候选 · ' + (kinds.get(claim.kind) || claim.kind));
+        element(row, 'p', claim.statement);
+        element(row, 'p', claim.claim_id + ' · 审核状态：' + (review.get(claim.review_status) || claim.review_status || '未知'), 'meta');
+        for (const [title, sources] of [['支持证据', claim.support], ['反证', claim.counter]]) {
+          for (const source of sources || []) {
+            element(row, 'p', title + ' · ' + source.ref, 'meta');
+            element(row, 'blockquote', source.quote);
+          }
+        }
+      }
+    }
+    if (run.conclusion && !run.reflection) element(result, 'p', '下列结论与建议为模型分析，不等同于原始记录或已核实事实。', 'meta');
     for (const [title, value] of [['结论',run.conclusion],['依据',run.reason],['待确认',run.unknown],['未完成原因',run.error]]) {
-      if (!value) continue;
+      if (!value || run.reflection) continue;
       element(result, 'h3', title);
       element(result, 'p', value);
     }
@@ -486,10 +558,11 @@ window.addEventListener('DOMContentLoaded', async () => {
           stored_summary:'既有总结', stored_relationship:'既有关系状态'};
         const type = Object.hasOwn(evidenceTypes, source.evidence_type) ? evidenceTypes[source.evidence_type] : '';
         element(item, 'summary', [source.ref, kind, type, '展开原文或摘要'].filter(Boolean).join(' · '));
+        if (run.reflection) element(item, 'p', (source.role === 'user' ? '用户' : '助手') + ' · ' + jobDate(source.created_at), 'meta');
         element(item, 'blockquote', source.quote);
       }
     }
-    showEvidence('已核验引用', cited, 'cite');
+    showEvidence(run.reflection ? '已核对引文，含义待审核' : '已核验引用', cited, 'cite');
     showEvidence('其他已读取材料（未引用）', evidence, 'read');
   }
   const planStates = new Map(Object.entries({
@@ -668,6 +741,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       load();
     }
   }
+  const jobTitle = job => job.job_type === 'reflect' ? ['批次反思', job.question].filter(Boolean).join(' · ') : job.question || '连接测试';
   function showJob(job) {
     jobDetail.replaceChildren();
     if (!job) {
@@ -675,10 +749,10 @@ window.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     element(jobDetail, 'h3', '作业详情');
-    element(jobDetail, 'p', job.question || '连接测试');
+    element(jobDetail, 'p', jobTitle(job));
     element(jobDetail, 'p', jobLabel(job) + ' · ' + (job.priority === 1 ? '人工加急' : '普通') + ' · 尝试 ' + (job.attempt_no ?? '未知'), 'meta');
     element(jobDetail, 'p', '作业编号：' + job.job_id, 'meta');
-    element(jobDetail, 'p', '来源：' + (job.source === 'panel' ? '本机面板' : job.source === 'schedule' ? '唤醒计划' : '未指定') + ' · 类型：' + (job.job_type === 'probe' ? '连接测试' : '思考') + ' · 超时上限 ' + (Number.isFinite(job.timeout) ? job.timeout + ' 秒' : '未知'), 'meta');
+    element(jobDetail, 'p', '来源：' + (job.source === 'panel' ? '本机面板' : job.source === 'schedule' ? '唤醒计划' : job.source === 'reflection' ? '批次反思' : '未指定') + ' · 类型：' + (job.job_type === 'probe' ? '连接测试' : job.job_type === 'reflect' ? '反思' : '思考') + ' · 超时上限 ' + (Number.isFinite(job.timeout) ? job.timeout + ' 秒' : '未知'), 'meta');
     element(jobDetail, 'p', '创建 ' + jobDate(job.created_at) + ' · 开始 ' + jobDate(job.started_at) + ' · 完成 ' + jobDate(job.completed_at), 'meta');
     const archive = job.result || {};
     const elapsed = archive.elapsed_ms ?? job.elapsed_ms;
@@ -744,7 +818,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         for (const job of rows) {
           const b = element(group, 'button', null, 'entry');
           b.classList.toggle('selected', job.job_id === selectedJob);
-          element(b, 'span', job.question || '连接测试');
+          element(b, 'span', jobTitle(job));
           element(b, 'span', jobLabel(job) + ' · ' + (job.priority === 1 ? '加急' : '普通') + ' · ' + jobDate(job.created_at), 'meta');
           b.onclick = () => { selectedJob = job.job_id; load(); };
         }
@@ -779,6 +853,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       config = current;
+      updateBatches();
       jobMode();
       await loadJobs(rev);
       if (rev !== revision) return;
