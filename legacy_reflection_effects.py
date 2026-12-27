@@ -13,6 +13,19 @@ import time
 from .embedding_engine import blob_to_vector, cosine_similarity, vector_to_blob
 
 
+_CATEGORY_ALIASES = {
+    "environment": "environment",
+    "env": "environment",
+    "preference": "preference",
+    "pref": "preference",
+    "preference/quality": "preference",
+    "identity": "identity",
+    "ident": "identity",
+    "relationship": "relationship",
+    "relat": "relationship",
+}
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -51,16 +64,13 @@ def parse_legacy_result(text):
         if not isinstance(item, dict) or set(item) != {"key", "value", "category"}:
             raise ValueError("invalid_l0")
         k, v, c = (_string(item[name]) for name in ("key", "value", "category"))
-        if c not in ("environment", "preference", "identity", "relationship"):
-            # Preserve the known alias normalization, but refuse anything
-            # ambiguous. Silently discarding malformed items is not consumption.
-            matches = [canonical for tag, canonical in
-                       (("pref", "preference"), ("ident", "identity"),
-                        ("env", "environment"), ("relat", "relationship"))
-                       if tag in c.lower()]
-            if len(matches) != 1:
-                raise ValueError("invalid_category")
-            c = matches[0]
+        # Historical shorthand and the documented preference/quality alias
+        # are legal spellings. A substring match is not a category: unrelated,
+        # confidential, envelope, and prefabricated must not become facts.
+        # Unknown or ambiguous values reject the entire result before effects.
+        c = _CATEGORY_ALIASES.get(c.lower())
+        if c is None:
+            raise ValueError("invalid_category")
         if re.search(r'(结果|本次|这次|进度|覆盖率|总结|完成情况)', k) or re.search(r'覆盖率\s*\d+\s*%|\d+\s*条\s*/?\s*\d+\s*字', v):
             raise ValueError("operational_log_in_l0")
         lim = {"environment": 120, "identity": 300, "preference": 300, "relationship": 300}[c]
