@@ -1,9 +1,12 @@
-# Cyrene Memory · 三级人格记忆
+# Cyrene Memory · 记忆存储与 AstrBot 接入
 
-> 给 AstrBot 用的长期记忆插件。目标不是「把对话存下来」，而是让记忆像人的记忆：
-> 相关时自然浮现，久不用渐沉下去，但不会被删除。
+这里维护 Cyrene 的记忆存储、召回注入、工具回执、AstrBot 插件和独立服务宿主。双核心的研发总入口在 [Cyrene Mind](https://github.com/Lichfa0405/cyrene-mind)。
 
----
+[开发导航与兼容副本](docs/repository-map.md) · [独立服务](STANDALONE.md) · [插件安装](#安装) · [主仓实验任务池](https://github.com/Lichfa0405/cyrene-mind/tree/brief/index)
+
+## 插件与分层记忆
+
+以下为原有插件机制与配置说明。各阶段的增量实现及验收范围见[版本索引](docs/repository-map.md#原版本证据)。
 
 ## 为什么会有这个
 

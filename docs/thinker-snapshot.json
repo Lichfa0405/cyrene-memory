@@ -1,0 +1,46 @@
+{
+  "memory": {
+    "commit": "dc021bad95d6f5da1ff6a46ba5923aaebf1feaf1",
+    "files": {
+      "__init__.py": "8f2bf5b9ffb5e18d0f850f9b5cbc806671edffdac47f546d37ee5a972b707e04",
+      "archive.py": "1b766031f46d39135379a14d01eb9acbaba3f418f9d88503deb3a42ef24cae98",
+      "evidence.py": "e3cc35a26372df21929b2ab971e2f73e0ba0bf7cd5e74469c3c56c116a2cf837",
+      "inference.py": "12159c3cbfae2065d69fa1b0a03cd666e59b73599dc56ef933582c8254cfcc6c",
+      "job_store.py": "3440c1de86ff2360597db8503e6b1a38c49628d611dfe8c6fc3bff94a2688f52",
+      "jobs.py": "0ece3cc340494594730fa33a6046eb295c7f7f1516745690c736167f289068f8",
+      "memory_access.py": "37223d05ff294b6446b59dcf65c7a31cdbc9afb4feba74c12f28f0c75a350f76",
+      "metrics.py": "fa16bf0d9f177442b0e9854a83c5625b02e5519725a7d0ae3b543d0969397a63",
+      "plans.py": "03b24ed12b348a015de003d955610a40c52d3cb809f74ae372f610a35f5d8cdd",
+      "privacy.py": "a6f05eab87f3d3f3eeffd77a99c66fd6761e388cc7f81344ab549d164d9c177b",
+      "reflection.py": "0743e4ece358f26fb4bf809380254741ee0b87a2fe5f2cb78ef179ea4321eacc",
+      "reflection_claims.py": "b10b2a00e7bb5b37e427475f5aaa7a81dfb6b143f632b38a4478b81fb71bd1b7",
+      "reflection_input.py": "68d94c66432abc119d5567376590288eb4edb9ae392eba6b192dd57834fab0b3",
+      "reflection_review.py": "3a270d8db94e59baa25ccde4944a4bdff3aaf300fe32c34d8d8eb76f2b75924b",
+      "response.py": "d83b10aea8fa0c757466595b05e257798437f11bd25a6655abd2aa99c527b0af",
+      "retrieval.py": "72774f507abfbd03d70064aad636d65b04352f8d03834f4eff87262b8a7664d9",
+      "wake_evidence.py": "77e6dc52cf70beb5a6774f69026710a55c1cf2d60d63a7f11569070c42f43e6f"
+    }
+  },
+  "mind": {
+    "commit": "b81f5e5a1b92460296dd6e70bb33565527060242",
+    "files": {
+      "__init__.py": "77875e1d7bcd8080455f49db37d9356a501c2f354204aa2fd80022b5fc8a937a",
+      "archive.py": "f93f1612ade025211600713bb69c33bb39d43eec0d3b563bd70a914bd1214c8d",
+      "evidence.py": "e3cc35a26372df21929b2ab971e2f73e0ba0bf7cd5e74469c3c56c116a2cf837",
+      "inference.py": "12159c3cbfae2065d69fa1b0a03cd666e59b73599dc56ef933582c8254cfcc6c",
+      "job_store.py": "8aceeac320065f53a88c7e759aa430c9ccac8506cbe63b9f23601ff9ead9e3f1",
+      "jobs.py": "d7cf22f6ade0b1a8d1bc340fd29bdfd8db81ff0311d0c073bc9128e3a29a9770",
+      "memory_access.py": "37223d05ff294b6446b59dcf65c7a31cdbc9afb4feba74c12f28f0c75a350f76",
+      "metrics.py": "fa16bf0d9f177442b0e9854a83c5625b02e5519725a7d0ae3b543d0969397a63",
+      "plans.py": "03b24ed12b348a015de003d955610a40c52d3cb809f74ae372f610a35f5d8cdd",
+      "privacy.py": "a6f05eab87f3d3f3eeffd77a99c66fd6761e388cc7f81344ab549d164d9c177b",
+      "reflection.py": "529b6819262e1a4d033d25391c2628e71feb382d9a1930c54934d6fe020d987a",
+      "reflection_claims.py": "b10b2a00e7bb5b37e427475f5aaa7a81dfb6b143f632b38a4478b81fb71bd1b7",
+      "reflection_input.py": "68d94c66432abc119d5567376590288eb4edb9ae392eba6b192dd57834fab0b3",
+      "reflection_review.py": "3a270d8db94e59baa25ccde4944a4bdff3aaf300fe32c34d8d8eb76f2b75924b",
+      "response.py": "d83b10aea8fa0c757466595b05e257798437f11bd25a6655abd2aa99c527b0af",
+      "retrieval.py": "00981f33e4b6e34846c1a1439863023e7bdbfde9da60a2cceee6841d1bf0e2b6",
+      "wake_evidence.py": "77e6dc52cf70beb5a6774f69026710a55c1cf2d60d63a7f11569070c42f43e6f"
+    }
+  }
+}
