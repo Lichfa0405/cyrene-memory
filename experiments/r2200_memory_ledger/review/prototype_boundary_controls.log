@@ -1,3 +1,0 @@
-PASS F03 cached manifest drift denied before reserve; fresh claim frozen raw_id=1 content=new reversal, event_id=2; model-like no_change rejected without separate trusted review
-PASS historical uncertain source held, previously reflected source consumed/unverified; mode switch retains pending hold
-PASS nonprototype synthetic SQLite refused, whole-file SHA unchanged

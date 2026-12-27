@@ -1,6 +1,0 @@
-Assembled explicit replay (Python 3.12.16, clean pinned ad5d0af): exit 0.
-Legacy storage: frozen exact 7 failed names / 3 positive controls; old storage exits 1.
-Legacy runner: 4 defects / 3 controls reproduced, normal and -O byte-identical to original.
-Final prototype: 19/19 normal, 19/19 optimized, extra independent raw-identity, hard-crash and boundary controls passed.
-Experimental directory pytest --collect-only: intentionally no tests collected (exit 5); manual replay is sole entrypoint for these preserved counterexamples.
-Actual business source and prior tests are unchanged; no full business suite rerun claimed.
