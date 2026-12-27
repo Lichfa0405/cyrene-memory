@@ -504,18 +504,31 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (pending(run)) element(result, 'p', '可以继续聊天，稍后再查看这份档案。');
     if (run.reflection) {
       const info = run.reflection;
-      const review = new Map([['pending','待审核'], ['hold','暂缓（有反证）'], ['not_applicable','不适用']]);
+      const explanations = new Map([
+        ['explicit_counter', '模型列出了反证'],
+        ['needs_interpretation', '结论需要结合原文判断，请检查说话人、否定词和转述'],
+        ['later_user_context', '后面还有用户发言，请核对是否改变决定'],
+        ['intent_uncertain', '原话可能是建议、条件或疑问'],
+        ['execution_unverified', '涉及执行结果，请核对实际回执']
+      ]);
+      const hold = info.claims?.some(c => c.counter?.length) ? '暂缓（有反证）' : '暂缓（需核对）';
+      const review = new Map([['pending','待审核'], ['hold',hold], ['not_applicable','不适用']]);
       const kinds = new Map([['decision','决定'], ['reversal','决定变更'], ['user_report','用户自述'], ['suggestion','建议'], ['hypothesis','假设']]);
       const outcomes = new Map([['proposed','提出候选'], ['unknown','无法判断'], ['no_change','无变化']]);
       element(result, 'h3', '批次反思 · ' + (outcomes.get(info.outcome) || '结果未知'));
       element(result, 'p', '仅候选，未写入记忆。', 'note');
       element(result, 'p', info.project + ' · ' + info.batch_id + ' · 审核状态：' + (review.get(info.review_status) || info.review_status || '未知'), 'meta');
-      if (info.reason) element(result, 'p', info.reason);
+      if (info.reason) element(result, 'p', '模型说明（未核实） · ' + info.reason);
       for (const claim of info.claims || []) {
         const row = element(result, 'section', null, 'trace-row');
         element(row, 'h3', '候选 · ' + (kinds.get(claim.kind) || claim.kind));
         element(row, 'p', claim.statement);
-        element(row, 'p', claim.claim_id + ' · 审核状态：' + (review.get(claim.review_status) || claim.review_status || '未知'), 'meta');
+        const state = claim.review_status === 'hold' && !claim.counter?.length ? '暂缓（需核对）' : review.get(claim.review_status);
+        element(row, 'p', claim.claim_id + ' · 审核状态：' + (state || '未知'), 'meta');
+        if (!claim.review) element(row, 'p', '旧档案未做原文对照检查', 'meta');
+        for (const flag of claim.review?.flags || []) {
+          element(row, 'p', (explanations.get(flag.code) || '需人工复核') + ' · ' + flag.refs.join('、'), 'note');
+        }
         for (const [title, sources] of [['支持证据', claim.support], ['反证', claim.counter]]) {
           for (const source of sources || []) {
             element(row, 'p', title + ' · ' + source.ref, 'meta');

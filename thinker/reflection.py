@@ -4,7 +4,7 @@ The Memory service owns all occupancy and consumption semantics. Thinker only
 uses the trusted in-process authority to obtain a bounded candidate snapshot
 and record a non-consuming receipt; it cannot write official memory.
 """
-from . import reflection_input, reflection_claims
+from . import reflection_input, reflection_claims, reflection_review
 from .privacy import sanitize_payload
 
 
@@ -74,6 +74,7 @@ def result(worker, message, rows):
     if isinstance(message, dict) and "reasoning_content" in message:
         message = {key: value for key, value in message.items() if key != "reasoning_content"}
     parsed = reflection_claims.parse(message, rows)
+    reflection_review.triage(parsed, rows)
     descriptor = worker.reflection_payload["reflection"]
     # Raw mapping/lease details are not model evidence or UI fields. Include a
     # non-secret binding digest so a reviewer can correlate the receipt.
