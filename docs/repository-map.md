@@ -24,6 +24,8 @@
 
 同步时先在一次性工作树演练，再提交明确固定版本的宿主升级 PR。需运行 Mind 组件测试、Memory 宿主测试和只读证明，核对旧档案兼容及开关。更新清单时保留来源、许可和回退版本。当前整理未替换运行时副本，不会启动服务、联网取代码或修改数据库。
 
+R2.5-00 独立草稿候选：[`demiurge_r24/`](../demiurge_r24/) 以 Mind `1ae4bffdea82de55d88e021aefac9c325267ca09` 固定来源，不覆写旧 thinker；[同步校验](R2.5-00-component-sync.md) · [隔离宿主接线](R2.5-00-host-preparation.md)，默认关闭。
+
 ## 原版本证据
 
 [R2.0 独立思考](R2.0-03-merge-final.md) · [R2.1 后台作业](R2.1-merge-final.md) · [R2.2 反思](R2.2-merge-final.md) · [R2.3 桥接可靠性](R2.3-merge-final.md)。历史回执只说明相应版本的测试范围。

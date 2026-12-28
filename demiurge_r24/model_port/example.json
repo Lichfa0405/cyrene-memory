@@ -1,0 +1,8 @@
+{
+  "enabled": false,
+  "alias": "review",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "key_env": "CYRENE_MODEL_DEEPSEEK_KEY",
+  "request_timeout_seconds": 20
+}

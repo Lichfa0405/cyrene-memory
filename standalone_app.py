@@ -131,7 +131,7 @@ _TOOL_RE = re.compile(
 
 
 class LocalChat:
-    def __init__(self, data_dir: Path, settings: dict):
+    def __init__(self, data_dir: Path, settings: dict, *, r24_test_models=None):
         data_dir = data_dir.resolve()
         self.actor = settings.get("owner_user_id", "local")
         subject = settings.get("subject_id", "local")
@@ -176,6 +176,11 @@ class LocalChat:
         reflection_mode = configured_reflection_mode(
             reflection_settings, thinker_enabled=old_thinker_reflection_enabled(opts)
         )
+        r24 = None
+        if "demiurge_r24" in settings:
+            from .r24_host import prepare as prepare_r24
+            r24 = prepare_r24(data_dir, settings, self.actor, reflection_mode,
+                              test_models=r24_test_models)
         config["reflection"] = {
             **(reflection_settings if isinstance(reflection_settings, dict) else {}),
             "mode": reflection_mode,
@@ -208,14 +213,20 @@ class LocalChat:
         # A mismatch or unavailable ledger disables reflection, not normal chat.
         authority = getattr(self.plugin, "reflection_authority", None)
         self.reflection_mode = "off"
+        if r24 is not None and authority is None:
+            raise ValueError("R2.4 无法确认宿主反思授权")
         if authority is not None:
             try:
                 stored_mode, _epoch = authority.initialize_mode(self.actor, reflection_mode)
+                if r24 is not None and stored_mode != "off":
+                    raise ValueError("R2.4 试点不修改已启用的反思模式")
                 if stored_mode == reflection_mode:
                     self.reflection_mode = reflection_mode
                 else:
                     _LOG.warning("反思配置与持久模式不一致，本进程保持反思关闭")
             except Exception:
+                if r24 is not None:
+                    raise ValueError("R2.4 无法确认宿主反思关闭") from None
                 # Avoid exposing paths / raw database errors in host logs.
                 _LOG.warning("反思原料账本不可用，本进程保持反思关闭")
         config["reflection"]["enabled"] = self.reflection_mode == "legacy"
@@ -278,7 +289,9 @@ class LocalChat:
         self.lock = asyncio.Lock()
         self.chat_lock = asyncio.Lock()
         self.thinker = None
-        if isinstance(opts, dict) and opts.get("enabled") is True:
+        if r24 is not None:
+            self.thinker = r24.build(data_dir, self.actor)
+        elif isinstance(opts, dict) and opts.get("enabled") is True:
             from .thinker import build
             review_authority = authority if self.reflection_mode == "thinker_review" else None
             if review_authority is None:
