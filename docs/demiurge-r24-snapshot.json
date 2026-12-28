@@ -1,0 +1,138 @@
+{
+  "files": {
+    "LICENSE": {
+      "git_blob": "14fac913ccf80234b1848540089a3bbcb6e5283d",
+      "sha256": "1126322e2cc8d165adc4c792eeb195717de2bcc7b39be1ce77959d78e87ef685"
+    },
+    "README.md": {
+      "git_blob": "95ecd3fbbd14356841c62c7490c7b27550f7ae3b",
+      "sha256": "e5ebf3fa43fcf2c5b50dcfa269e211c0cc6eff4df0e7e71c2ce2ae06f211b172"
+    },
+    "memory_port/README.md": {
+      "git_blob": "e6afd4f66f0f7345b99b3106e527c8d1d794fa86",
+      "sha256": "0f12a0e4270d22fa7b3394b4c0bea06707f0b7820443a7e82b7d8a3f407925d1"
+    },
+    "memory_port/contracts.py": {
+      "git_blob": "2526d80df1b8e7a18ed24070895e1575d6e661cb",
+      "sha256": "a382483073760411d0a76848e84ee3446612d9d42e8986971d9718235e3e80a8"
+    },
+    "memory_port/demo.py": {
+      "git_blob": "67c249351c8fbb0dca7989fcba1a5fceab24e5e6",
+      "sha256": "852293d934b46af11fff965545c9fe5308521aa687e49da0d9bcaa1b3d5a1915"
+    },
+    "memory_port/host.py": {
+      "git_blob": "2421656f92bf04444510910af97ddfe1ded7a635",
+      "sha256": "e0d0192bd483bf42ae966a6ba0d4d43e434af8ad62446fb3befe4de4355b1265"
+    },
+    "memory_port/sqlite_port.py": {
+      "git_blob": "b8d332b0534e46a18ca92e122061c0f538b8ebff",
+      "sha256": "1056c1a72bc38fa354ced561d41dd23be0d2708f5a9bf36a7a211b5edb3e9a3c"
+    },
+    "memory_port/synthetic_port.py": {
+      "git_blob": "7b34552388337470542e4d359c84a5cb0da2c077",
+      "sha256": "fe4c081f0aac3bdd22d20a2d8413c8565b92be6a4ff87d8f9728b6cbe90566c8"
+    },
+    "model_port/README.md": {
+      "git_blob": "9beaa35272fb855af7519613c294c2e0b1a1b74f",
+      "sha256": "5edf58675a9dedf23910d6cb5c862d871f86ae018ee080bb99473b0c37e985fa"
+    },
+    "model_port/__init__.py": {
+      "git_blob": "1a132a2d2aeb0c3bd576bddad2c613bbeb1bcc5d",
+      "sha256": "bb7716cd4b0fd473e0f4aaddd8daef252f668b8417975527c08ec8c22c00220f"
+    },
+    "model_port/__main__.py": {
+      "git_blob": "53136a7f4deeb0607a12edb40e83ac495f124cbb",
+      "sha256": "076e606fe6164fdbedb539f758c06f727e637bab4a017d3b8cc1b126a4bad540"
+    },
+    "model_port/client.py": {
+      "git_blob": "2f191000eccf9dd1d3d05e8986e85e8032e67f59",
+      "sha256": "c8ca299d90c7b1aa1b828b4672ceda8ecacca88951c367d4eb892b025bae24ba"
+    },
+    "model_port/config.py": {
+      "git_blob": "4aa29cde494b37d1c0c5dffc1ec8afc23f6ffdbf",
+      "sha256": "e99137c1af6ee0ca0dc938aa56e7d14aeaf1cd96697349352672e5126374407b"
+    },
+    "model_port/example.json": {
+      "git_blob": "7a8054b0ffbf7c93c2f208417c781deef20ab6a2",
+      "sha256": "581b1fc83997e06853d0115bc22543c82cdb861d58b7a9360d5a21a8fd4ba333"
+    },
+    "thinker/__init__.py": {
+      "git_blob": "4fdef4b7121da8538ffbe0dd06269f73e1404c18",
+      "sha256": "f2b9bb58b5199edb54a11eafec1278d615ca0a344a927b1e342fa3aa18196ec1"
+    },
+    "thinker/archive.py": {
+      "git_blob": "7e2903ffc254e207167aabfe0287cda40b840da8",
+      "sha256": "f93f1612ade025211600713bb69c33bb39d43eec0d3b563bd70a914bd1214c8d"
+    },
+    "thinker/evidence.py": {
+      "git_blob": "0d8015db1fb1b2c09c9fc6dbb27b33de3cbbfd60",
+      "sha256": "71891e38dbb170916610b6913ff6d81198ab57ae2481f47fb011a1bb1599839d"
+    },
+    "thinker/inference.py": {
+      "git_blob": "869521cead3b3fb9f14a2dad24d35f0728804ec8",
+      "sha256": "12159c3cbfae2065d69fa1b0a03cd666e59b73599dc56ef933582c8254cfcc6c"
+    },
+    "thinker/job_store.py": {
+      "git_blob": "881b46e2645ac49fa74a8da38d035cdd3a912474",
+      "sha256": "8aceeac320065f53a88c7e759aa430c9ccac8506cbe63b9f23601ff9ead9e3f1"
+    },
+    "thinker/jobs.py": {
+      "git_blob": "e0a652c91c90cfb37d8544423337a917408c4d7b",
+      "sha256": "d7cf22f6ade0b1a8d1bc340fd29bdfd8db81ff0311d0c073bc9128e3a29a9770"
+    },
+    "thinker/memory_access.py": {
+      "git_blob": "861c79080977e289b90aea3eef7da2b55343225b",
+      "sha256": "7139d7d6682f3f40d8eaaed1332974be325cb7c842c0108c25f16c8507235c61"
+    },
+    "thinker/metrics.py": {
+      "git_blob": "259ca0401bf12affa8c9f335d13ce8e9922556d5",
+      "sha256": "fa16bf0d9f177442b0e9854a83c5625b02e5519725a7d0ae3b543d0969397a63"
+    },
+    "thinker/plans.py": {
+      "git_blob": "f3652a8465e734aa389a9de91169c9101669e362",
+      "sha256": "03b24ed12b348a015de003d955610a40c52d3cb809f74ae372f610a35f5d8cdd"
+    },
+    "thinker/privacy.py": {
+      "git_blob": "ae8e25ad781e2ef5c1f51d6c3eea7417f567b853",
+      "sha256": "a6f05eab87f3d3f3eeffd77a99c66fd6761e388cc7f81344ab549d164d9c177b"
+    },
+    "thinker/reflection.py": {
+      "git_blob": "e3943ce062ad3e31d34e8dc6c5f2b45086997a02",
+      "sha256": "529b6819262e1a4d033d25391c2628e71feb382d9a1930c54934d6fe020d987a"
+    },
+    "thinker/reflection_claims.py": {
+      "git_blob": "615850e5d12ca6abc878de1ff4962160ae1f4ccc",
+      "sha256": "b10b2a00e7bb5b37e427475f5aaa7a81dfb6b143f632b38a4478b81fb71bd1b7"
+    },
+    "thinker/reflection_input.py": {
+      "git_blob": "76ee3335be35cf2b25f10c1ddcfacf1f942bbfe4",
+      "sha256": "68d94c66432abc119d5567376590288eb4edb9ae392eba6b192dd57834fab0b3"
+    },
+    "thinker/reflection_review.py": {
+      "git_blob": "9a10d5a16d08a4b576220650ed69e1bb077bac83",
+      "sha256": "3a270d8db94e59baa25ccde4944a4bdff3aaf300fe32c34d8d8eb76f2b75924b"
+    },
+    "thinker/response.py": {
+      "git_blob": "5b31df027516b412200cb8b4e370fec8ced63f82",
+      "sha256": "d83b10aea8fa0c757466595b05e257798437f11bd25a6655abd2aa99c527b0af"
+    },
+    "thinker/retrieval.py": {
+      "git_blob": "6ec04bff3ff5d3f76064064b2443b77daec5a837",
+      "sha256": "256dd17df739cb53f8e1e75962ce06beff0a1a9cf65bfecf550f461a457d075c"
+    },
+    "thinker/wake_evidence.py": {
+      "git_blob": "d4e7280e5d2f05de540f00b212cb7ea63cad5215",
+      "sha256": "4ad087fde01a2c5e6eba1484ad233e078a864d813a776b6e3a9a78f5e5c4876a"
+    }
+  },
+  "format": 1,
+  "host_owned": {
+    "__init__.py": "43e1ee7f8e9c2d6b709a3ed31a27b45f2d60e327f3518e481739822cb7b46ad2"
+  },
+  "upstream": {
+    "commit": "1ae4bffdea82de55d88e021aefac9c325267ca09",
+    "component": "components/demiurge",
+    "repository": "https://github.com/Lichfa0405/cyrene-mind",
+    "tree": "4affd0fdc88eb097b3f2dc754533ea6e654ec735"
+  }
+}
