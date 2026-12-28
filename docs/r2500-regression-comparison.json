@@ -1,0 +1,198 @@
+{
+  "baseline": {
+    "head": "a0c0be62f8a00c4f75e7b9dda8d4c2b4cc8fcbdb",
+    "tree": "90887ad26fc0b7d173043790a3d9657e4ef40136",
+    "dirty": "",
+    "passed": 1038,
+    "failed": 22,
+    "skipped": 1,
+    "failed_nodes": 22,
+    "runner_errors": []
+  },
+  "candidate": {
+    "head": "9bfef4e12f51da5015c36ecd73cb3c0856762670",
+    "tree": "791fda6f4eea0ef432e77ab9653506fca3971ecb",
+    "dirty": "",
+    "passed": 1117,
+    "failed": 22,
+    "skipped": 1,
+    "failed_nodes": 22,
+    "runner_errors": []
+  },
+  "candidate_only": [],
+  "baseline_only": [],
+  "unchanged": [
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_integration.py::WiringSmoke::test_readiness_receipt_is_offline_only"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_ambiguous_or_archived_target_never_reopened"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_bound_or_previously_bound_never_reaches_ordinary_storage"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_current_label_collision_is_a_veto_even_on_approved_route"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_default_deny_wrong_target_and_unavailable_are_distinct"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_only_the_preapproved_private_route_and_row_can_update"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_pilot_guard_held_through_ordinary_commit"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_legacy.py::LegacyTests::test_wal_cannot_be_accepted_as_a_serialization_guard"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_fresh_gate_never_opens_sqlite_or_echoes_paths"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_identity_not_rows_is_pinned_and_rechecked"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_preexisting_entry_or_dangling_link_blocks_first_boot"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_replaced_header_at_same_inode_blocks_restart"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_identical_bytes_at_new_inode"
+    ],
+    [
+      "experiments/project_memory_plan/wiring",
+      "experiments/project_memory_plan/wiring/test_preflight.py::PreflightTests::test_restart_rejects_sidecar_symlink_and_hardlink"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_interleaved_same_session_reads_keep_body_and_ticket_together"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::FullBridgeChainTests::test_shared_turn_with_lost_ticket_sends_zero_and_normal_still_sends"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_after_sent_log_has_no_body_or_session"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_auth_service_unavailable_cancels_whole_shared_reply"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_missing_ticket_for_shared_turn_is_cancelled"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_reply_cancelled_after_revoke_and_on_retry"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_rewritten_shared_reply_allowed_while_authorized"
+    ],
+    [
+      "tests",
+      "tests/test_pilot_qq_ticket_gate.py::TicketGateTests::test_send_failure_log_does_not_include_body"
+    ]
+  ],
+  "collected_baseline": 904,
+  "collected_candidate": 983,
+  "missing_baseline_nodes": [],
+  "new_nodes": [
+    "tests/test_r2500_host.py::test_r2500_cancel_during_socket_setup_never_posts",
+    "tests/test_r2500_host.py::test_r2500_cancel_late_model_result_and_restart",
+    "tests/test_r2500_host.py::test_r2500_default_and_disabled_do_not_create_archive",
+    "tests/test_r2500_host.py::test_r2500_legacy_positive_control",
+    "tests/test_r2500_host.py::test_r2500_real_dashboard_reader_and_restart[False]",
+    "tests/test_r2500_host.py::test_r2500_real_dashboard_reader_and_restart[True]",
+    "tests/test_r2500_host.py::test_r2500_wal_source_requires_dedicated_snapshot[False]",
+    "tests/test_r2500_host.py::test_r2500_wal_source_requires_dedicated_snapshot[True]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs0]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs1]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs2]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs3]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs4]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs5]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs6]",
+    "tests/test_r2500_model_bridge.py::test_bad_permission_or_injection[kwargs7]",
+    "tests/test_r2500_model_bridge.py::test_canonical_does_not_fallback_on_http_failure",
+    "tests/test_r2500_model_bridge.py::test_canonical_network_binding_and_guard",
+    "tests/test_r2500_model_bridge.py::test_matching_override_rebound_without_factory[https://api.deepseek.com/v1/]",
+    "tests/test_r2500_model_bridge.py::test_matching_override_rebound_without_factory[https://api.deepseek.com/v1]",
+    "tests/test_r2500_model_bridge.py::test_network_requires_valid_secret_and_explicit_grant",
+    "tests/test_r2500_model_bridge.py::test_no_network_no_key_read",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options0]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options10]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options11]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options12]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options1]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options2]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options3]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options4]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options5]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options6]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options7]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options8]",
+    "tests/test_r2500_model_bridge.py::test_reject_mismatching_override[options9]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change0]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change10]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change1]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change2]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change3]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change4]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change5]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change6]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change7]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change8]",
+    "tests/test_r2500_model_bridge.py::test_reject_profile[change9]",
+    "tests/test_r2500_security.py::test_archive_does_not_alias_selected_memory[hardlink]",
+    "tests/test_r2500_security.py::test_archive_does_not_alias_selected_memory[symlink]",
+    "tests/test_r2500_security.py::test_archive_must_not_alias_legacy_thinker",
+    "tests/test_r2500_security.py::test_archive_must_not_alias_ordinary_memory",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[both]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[missing]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[nonbool]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[owner-type]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[reflect]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[relative]",
+    "tests/test_r2500_security.py::test_bad_configuration_does_not_enable_new_host[unknown]",
+    "tests/test_r2500_security.py::test_cancelled_claim_cannot_dispatch",
+    "tests/test_r2500_security.py::test_default_no_r24_import_or_archive",
+    "tests/test_r2500_security.py::test_disable_scheduler_preserves_queued_job_without_replay",
+    "tests/test_r2500_security.py::test_disabled_invalid_payload_does_not_import",
+    "tests/test_r2500_security.py::test_enabled_new_reader_does_not_seed_legacy_reflection",
+    "tests/test_r2500_security.py::test_manual_duplicate_after_snapshot_change_no_new_dispatch",
+    "tests/test_r2500_security.py::test_mutation_during_delegated_query_discards_read_before_model",
+    "tests/test_r2500_security.py::test_no_network_without_explicit_optin",
+    "tests/test_r2500_security.py::test_queued_job_reauthorizes_changed_source",
+    "tests/test_r2500_security.py::test_queued_job_reauthorizes_removed_project_ref",
+    "tests/test_r2500_security.py::test_restarted_lease_unknown_cannot_redispatch",
+    "tests/test_r2500_security.py::test_snapshot_exact_owner_project_and_source_no_write",
+    "tests/test_r2500_security.py::test_snapshot_mutation_during_host_lifetime_stops_new_dispatch",
+    "tests/test_r2500_security.py::test_source_validation_does_not_drop_existing_process_lock",
+    "tests/test_r2500_security.py::test_wal_source_rejected_without_mutating_snapshot[False]",
+    "tests/test_r2500_security.py::test_wal_source_rejected_without_mutating_snapshot[True]",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_manifest_pin_and_traversal_rejected",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_namespace_bound_imports_do_not_alias_legacy",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_snapshot_is_exact_and_legacy_still_pinned",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_stage_never_overwrites",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_stage_requires_local_git",
+    "tests/test_r2500_snapshot.py::SnapshotTest::test_vendor_drift_rejected"
+  ]
+}
