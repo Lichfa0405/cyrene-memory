@@ -1,0 +1,36 @@
+{
+  "owner_user_id": "synthetic-owner",
+  "subject_id": "synthetic-subject",
+  "memory": {"reflection": {"mode": "off", "enabled": false}},
+  "thinker": {"enabled": false},
+  "demiurge_r24": {
+    "enabled": false,
+    "database": "/absolute/path/to/authorized-isolated-snapshot.sqlite",
+    "allow_network": false,
+    "model_port": {
+      "enabled": false,
+      "alias": "r24_review",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "key_env": "CYRENE_MODEL_DEEPSEEK_KEY",
+      "request_timeout_seconds": 20
+    },
+    "thinker": {
+      "enabled": true,
+      "model": "r24_review",
+      "timeout_seconds": 30,
+      "request_timeout_seconds": 20,
+      "retrieval": {"max_rounds": 2, "max_items": 30, "max_chars": 12000},
+      "scheduler": {"enabled": true, "concurrency": 1, "plans": {"enabled": false}},
+      "scopes": {
+        "synthetic_project": {
+          "sources": ["event", "l2"],
+          "since": 0,
+          "until": 100,
+          "projects": {"synthetic-project": ["event:1", "l2:1"]},
+          "links": {"l2:1": ["event:1"]}
+        }
+      }
+    }
+  }
+}
