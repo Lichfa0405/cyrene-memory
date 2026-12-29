@@ -2428,7 +2428,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
             title (string): 任务核心标题，如 "配置 MCP 通信"、"排查安卓构建"
             summary (string): 当前最新的进度摘要，包含卡点或关键结论
             status (string): 状态，从 active/paused/done 中选一个
-            task_id (integer): 可选；要更新的既有任务 ID。给了就按 ID 精确更新并校验归属，
+            task_id (number): 可选；既有任务的正整数 ID，省略或传 0 表示未指定。给了就按 ID 精确更新并校验归属，
                 不再做同名/近似歧义拦截；未给且目标不唯一时会澄清并列出候选 ID。
             create_new (boolean): 可选；true 表示用户已确认「明确新建」，总是插入新任务，
                 即使存在同名或相近标题；默认 false 时近似歧义会先澄清、零写入。
@@ -2436,6 +2436,10 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         user_id = event.get_sender_id()
         if not user_id:
             yield "无法识别用户，未记录。"
+            return
+        # AstrBot 4.30.4 工具声明使用 number，写入时仍按 SQLite 整数 ID 严格校验。
+        if type(task_id) is not int or not 0 <= task_id < 2**63:
+            yield "未写入：任务 ID 必须是正整数，未指定时请省略或传 0。"
             return
         # R1 返工：标题规范化贯穿匹配、写入与提示（折叠连续空白、去首尾空格）。
         title = self.storage.normalize_title(title)
@@ -2450,7 +2454,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
         # 按 ID 精确更新（R1 返工 / Issue #16）：校验任务属于当前用户，
         # 不再经过同名/近似歧义逻辑。
         if task_id:
-            target = self.storage.get_task_by_id(user_id, int(task_id))
+            target = self.storage.get_task_by_id(user_id, task_id)
             if target is None:
                 yield f"未写入：任务 ID {task_id} 不存在或不属于当前用户，请用 cyrene_search 核对后重试。"
                 return
@@ -2472,7 +2476,7 @@ l0 最多 2 条，默认 0 条。l2 最多 3 条，默认 0 条。value 控制�
                     "其余段落会自动保留。"
                 )
                 return
-            self.storage.upsert_task(user_id, target_title, status, summary, task_id=int(task_id))
+            self.storage.upsert_task(user_id, target_title, status, summary, task_id=task_id)
             logger.info(f"[Cyrene Memory] Task 按 ID 更新: #{task_id} {target_title} [{status}]")
             yield f"已更新任务：[#{task_id}][{status}] {target_title}"
             return

@@ -1233,3 +1233,47 @@ def test_real_remote_memory_to_standalone_prepare_taskbook(tmp_path):
             os.environ.pop("CYRENE_ASTRBOT_BRIDGE_TOKEN", None)
         else:
             os.environ["CYRENE_ASTRBOT_BRIDGE_TOKEN"] = old_token
+
+
+def test_astrbot_4304_tool_doc_types():
+    """Check the argument types parsed by AstrBot 4.30.4 before activation."""
+    import ast
+    import re
+
+    aliases = {"int": "number", "float": "number", "str": "string", "bool": "boolean",
+               "list": "array", "tuple": "array", "set": "array", "dict": "object"}
+    supported = {"string", "number", "object", "array", "boolean"}
+    tools = {}
+    for node in ast.walk(ast.parse((REPO / "main.py").read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.AsyncFunctionDef):
+            continue
+        if not any(isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                   and d.func.attr == "llm_tool" for d in node.decorator_list):
+            continue
+        doc = ast.get_docstring(node) or ""
+        params = dict(re.findall(r"(?m)^\s*(\w+) \((\w+)\):", doc.partition("Args:")[2]))
+        tools[node.name] = params
+        for key, kind in params.items():
+            assert aliases.get(kind, kind) in supported, (node.name, key, kind)
+    assert tools["cyrene_update_task"]["task_id"] == "number"
+    assert tools["cyrene_update_task"]["create_new"] == "boolean"
+
+
+def test_task_id_rejects_invalid_numbers_without_writes(tmp_path):
+    plugin = make_plugin(tmp_path)
+    try:
+        storage = plugin.storage
+        storage.upsert_task(USER, "合成任务", "active", "进度：旧")
+        before = storage.get_all_tasks(USER)
+        tid = before[0]["id"]
+
+        async def write(value):
+            return "".join([p async for p in plugin.cyrene_update_task(
+                event("更新"), title="合成任务", summary="进度：新", task_id=value)])
+
+        for value in (tid + 0.5, True, False, None, -1, 2**63, "1", 0.0):
+            assert "未写入" in run(write(value))
+            assert storage.get_all_tasks(USER) == before
+        assert "已更新任务" in run(write(tid))
+    finally:
+        run(plugin.terminate())
