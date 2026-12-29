@@ -351,7 +351,14 @@ def build_auto_model(settings):
         from .standalone_model import ChatModel
     except ImportError:
         from standalone_model import ChatModel
-    return ChatModel("reflection_auto", dict(config))
+    client = ChatModel("reflection_auto", dict(config))
+    # Refuse before pilot approval or reservation. Loopback fixtures may be
+    # anonymous. Validate the actual header value without logging the secret.
+    if not client.token and client.local:
+        return client
+    if not re.fullmatch(r"[!-~]+", client.token):
+        return None
+    return client
 
 
 # --------------------------------------------------------------- diagnostics

@@ -1239,3 +1239,19 @@ def test_reasoning_content_cannot_bypass_protocol(override):
     message = {"role": "assistant", "content": valid, "reasoning_content": valid, **override}
     with pytest.raises(ValueError):
         parse_candidates(message, rows)
+
+
+def test_pilot_null_route_preview_cannot_authorize_remote_route(tmp_path):
+    settings = pilot_settings()
+    w = world(tmp_path, settings=settings)
+    old = w.auto.preview_pilot()["approval"]
+    route = {"base_url": "https://example.invalid/v1", "model": "fixture",
+             "api_key_env": "CYRENE_TEST_ONLY_KEY"}
+    auto = ReflectionAuto(w.path, OWNER, settings=dict(settings, model=route),
+                          model=w.model, authority=w.authority, clock=lambda: w.clock[0])
+    current = auto.preview_pilot()["approval"]
+    assert old != current
+    assert asyncio.run(auto.run_pilot(old))["reason"] == "pilot_approval_mismatch"
+    assert w.model.calls == 0 and not auto.batches()
+    assert asyncio.run(auto.run_pilot(current))["outcome"] == "candidate_stored"
+    assert w.model.calls == 1

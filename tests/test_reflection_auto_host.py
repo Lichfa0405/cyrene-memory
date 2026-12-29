@@ -401,3 +401,64 @@ def test_provider_envelope_pilot_review(standalone, tmp_path, monkeypatch, actio
             await host.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("credential", [None, "", "   ", "bad\nheader", " bad", "非ASCII"])
+def test_remote_credential_refused_before_pilot(standalone, tmp_path, monkeypatch, credential):
+    """No remote dispatch, no reservation and no fallback to ordinary chat."""
+    model = dict(DEDICATED_MODEL, base_url="https://example.invalid/v1")
+    monkeypatch.setenv("CYRENE_MODEL_API_KEY", "ordinary-chat-fixture")
+    if credential is not None:
+        monkeypatch.setenv(model["api_key_env"], credential)
+    config = host_config(auto=auto_settings(model=model, pilot={
+        "pairs": [[1, 2]], "epoch": 1, "owner": OWNER, "excluded_sessions": []}))
+
+    async def exercise():
+        host = standalone.LocalChat(tmp_path / "host", config)
+        try:
+            host.plugin.storage.append_chat_turn(OWNER, SESSION, "蓝色", "好的")
+            host.start()
+            auto = host.reflection_auto
+            assert auto is not None and auto.model is None
+            assert host.reflection_auto_status()["status"] == "missing_model"
+            with pytest.raises(ValueError, match="missing_model"):
+                auto.preview_pilot()
+            result = await auto.run_pilot("old-approval")
+            assert result == {"outcome": "refused", "reason": "missing_model", "model_calls": 0}
+            assert not auto.batches()
+            with sqlite3.connect(auto.db_path) as db:
+                for table in ("reflection_work", "reflection_source_items", "reflection_apply_receipts"):
+                    assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+        finally:
+            await host.close()
+
+    asyncio.run(exercise())
+
+
+def test_pilot_binds_model_route_not_secret(standalone, tmp_path, monkeypatch):
+    model = dict(DEDICATED_MODEL, base_url="https://example.invalid/v1")
+    pilot = {"pairs": [[1, 2]], "epoch": 1, "owner": OWNER, "excluded_sessions": []}
+
+    async def preview(route, value, first=False):
+        monkeypatch.setenv(route["api_key_env"], value)
+        config = host_config(auto=auto_settings(model=route, pilot=pilot))
+        host = standalone.LocalChat(tmp_path / "host", config)
+        try:
+            if first:
+                host.plugin.storage.append_chat_turn(OWNER, SESSION, "蓝色", "好的")
+            auto = host.reflection_auto
+            assert auto.model is not None
+            result = auto.preview_pilot()
+            assert not auto.batches()
+            return result["approval"]
+        finally:
+            await host.close()
+
+    async def exercise():
+        original = await preview(model, "fixture-one", first=True)
+        assert await preview(model, "fixture-two") == original
+        for change in ({"base_url": "https://example.invalid/v2"}, {"model": "other"},
+                       {"api_key_env": "CYRENE_OTHER_TEST_KEY"}):
+            assert await preview({**model, **change}, "fixture-two") != original
+
+    asyncio.run(exercise())
