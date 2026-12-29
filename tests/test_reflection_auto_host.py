@@ -274,3 +274,72 @@ def test_host_restart_preserves_emergency_stop(standalone, tmp_path):
                 await host.close()
 
     asyncio.run(exercise())
+
+
+def test_pilot_host_never_polls_or_opens_continuous_worker(standalone, tmp_path):
+    data = tmp_path / "host"
+    config = host_config(auto=auto_settings(pilot={
+        "pairs": [[1, 2]], "epoch": 1, "owner": OWNER, "excluded_sessions": []}))
+
+    async def exercise():
+        for _ in range(2):
+            host = standalone.LocalChat(data, config)
+            try:
+                ensure_links_table(data / "cyrene_memory.db")
+                host.start()
+                await asyncio.sleep(0.12)
+                assert host.reflection_auto is not None
+                assert host.reflection_auto._task is None
+                assert host.reflection_auto.matrix_status()["control_state"] == "stopped"
+                assert last_poll(data / "cyrene_memory.db", OWNER) is None
+            finally:
+                await host.close()
+
+    asyncio.run(exercise())
+
+
+def test_host_pilot_local_approval_end_to_end(standalone, tmp_path, monkeypatch):
+    import json
+
+    data = tmp_path / "host"
+    config = host_config(auto=auto_settings(pilot={
+        "pairs": [[3, 4]], "epoch": 1, "owner": OWNER, "excluded_sessions": []}))
+    calls = []
+
+    async def complete(messages, tools=None):
+        assert tools is None
+        calls.append(json.loads(messages[-1]["content"])["evidence"])
+        return {"content": json.dumps({"outcome": "no_change", "reason": "无需调整",
+                                       "candidates": []})}
+
+    async def exercise():
+        host = standalone.LocalChat(data, config)
+        try:
+            host.plugin.storage.append_chat_turn(OWNER, SESSION, "不应出现", "其他内容")
+            host.plugin.storage.append_chat_turn(OWNER, SESSION, "合成问题", "合成回答")
+            host.start()
+            auto = host.reflection_auto
+            monkeypatch.setattr(auto.model, "complete", complete)
+            preview = auto.preview_pilot()
+            host.plugin.storage.append_chat_turn(OWNER, SESSION, "新消息", "不进入本批")
+            assert not calls
+            result = await auto.run_pilot(preview["approval"])
+            assert result["outcome"] == "no_change", result
+            assert len(calls) == 1
+            assert [x["text"] for x in calls[0]] == ["合成问题", "合成回答"]
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["control_state"] == "stopped"
+            assert preview["approval"] not in str(status) and SESSION not in str(status)
+        finally:
+            await host.close()
+        host = standalone.LocalChat(data, config)
+        try:
+            host.start()
+            monkeypatch.setattr(host.reflection_auto.model, "complete", complete)
+            assert (await host.reflection_auto.run_pilot(preview["approval"]))["model_calls"] == 0
+            assert host.reflection_auto._task is None and len(calls) == 1
+        finally:
+            await host.close()
+
+    asyncio.run(exercise())

@@ -24,7 +24,7 @@
 ## 2. `ReflectionAuthority` 复用审计
 
 自动流程**没有**第二套原料占用或回执机制。`reflection_auto.py` 对授权账本只读诊断或调用既有
-`ReflectionAuthority` 公开方法；不直接 `INSERT/UPDATE/DELETE` `reflection_*` 授权表。
+`ReflectionAuthority` 方法；不直接 `INSERT/UPDATE/DELETE` `reflection_*` 授权表。
 
 | 既有能力 | 自动流程中的复用点 | 说明 |
 | --- | --- | --- |
@@ -205,7 +205,7 @@
 }
 ```
 
-`LocalChat.start()` 调用 `ReflectionAuto.start(initial_only=True)` 并启动后台轮询，仅允许首次初始化自动启动，保留此前的暂停和紧急停止状态；`LocalChat.close()` 取消并
+持续模式下，`LocalChat.start()` 调用 `ReflectionAuto.start(initial_only=True)` 并启动后台轮询，仅允许首次初始化自动启动，保留此前的暂停和紧急停止状态；`LocalChat.close()` 取消并
 等待后台任务。配置存在但专用模型缺失时保留 `reflection_auto` 状态为 `missing_model`，模型
 调用为零。R2.4 开启时即使配置了 `reflection_auto` 也不会构造该能力。
 
@@ -222,7 +222,7 @@
 
 **启动**
 
-- 首次启用时在受信任宿主显式配置 `reflection_auto` 并调用 `LocalChat.start()`；控制状态才会
+- 持续模式首次启用时在受信任宿主显式配置 `reflection_auto` 并调用 `LocalChat.start()`；控制状态才会
   从 `stopped` 变为 `running`。启动后立即查询状态路由，确认 `ledger.ok`、`control_state=running`、
   无 `unknown/held` 批次、无候选被自动写回。
 
@@ -262,3 +262,32 @@ python3 -B -m reflection_auto_demo
 
 演示固定验证：首次 1 次模型调用并存候选；拒绝审核只改元数据；重启/复扫/手动触发 0 次模型
 调用；正式表前后一致；诊断前后均为 `ok`。输出 JSON 结论中的 `ok` 应为 `true`。
+
+## 首批试点（Fix01）
+
+**试点须显式配置 `pilot`，不得直接套用持续模式示例。** 未配置 `pilot` 时，原有持续模式仍可在首次启用后轮询。只在尚未启动过自动反思的主体上使用首批入口。不要与旧版自动反思进程并行运行。
+
+在上文的 `reflection_auto` 配置内加入下列字段，并按本地已核准清单替换合成值。保留专用模型和显式 scope，限定一个项目，项目只列已授权会话。操作者在宿主本地核对每个测试会话的完整 ID 并填入排除清单，不做前缀或关键词匹配。
+
+```json
+{
+  "max_concurrent": 1,
+  "max_batch_items": 20,
+  "pilot": {
+    "owner": "synthetic-owner",
+    "epoch": 1,
+    "pairs": [[3, 4], [7, 8]],
+    "excluded_sessions": ["synthetic-smoke"]
+  }
+}
+```
+
+每对依次填写用户和助手的 raw ID，按事件时间和编号升序排列。最多 10 对，目标为 10 对时须明确列出全部 10 对。当前没有独立 turn ID，操作员须提前核对配对。程序再校验显式关联、同一会话、相同写入时刻、角色和连续的 raw 与 event 编号，符合 `append_chat_turn` 的写入约束。不会自动寻找配对。每条最多 2000 字符，总计最多 12000 字符。任一条超限、过期、已占用、身份不符或缺少关联，整批拒绝，不截断或换料。
+
+### 受信任宿主的本地操作
+
+1. 先执行只读账本诊断。创建宿主可能初始化自动反思增量表，需在获准环境进行。验证 `auto = host.reflection_auto` 存在且 `auto.start_background()` 在试点模式不会创建任务。不要在配置不明时手动调用启动方法。
+2. 在本地调用 `preview = auto.preview_pilot()`。预览不占用材料，不调用模型。核对配置和预览的 items、pairs，首批计划须为 20、10。预览只返回数量和校验值，校验值仅用于绑定审核时的材料和配置，不能替代人工授权。保留原值，不要在执行时重新生成。
+3. 获准后在宿主事件循环内仅调用一次 `result = await auto.run_pilot(approved_digest)`，其中 approved_digest 是审核时保存的 `preview["approval"]`。没有远程写接口。清单与授权范围取交集，SQL 按清单限制正文读取。复核时通过权威账本的内部只读方法 `_snapshot` 在同一事务获取 manifest，领取时传入 expected_manifest 防止预览后替换。
+4. 调度器始终保持 stopped。预留标识和 pending 批次在同一写事务落盘。进入预留后即使失败、取消或进程退出，也不能重跑首批。预留前的配置或清单拒绝不会消耗机会。进程异常退出可能留下待核对的 pending、reserved 或 dispatched 记录，须人工对账，不删除批次、不重置授权代次、不重派。试点中 pause 等同紧急停止，resume 不会放行。
+5. 检查本地批次、候选和正式表差异。Matrix 的 next_condition 为 pilot_approval 或 human_review，后者也可能包含异常未决批次，不能视为成功。不要公开配置、编号、摘要、原文或模型输出。结束时关闭能力，持续模式另行审批。

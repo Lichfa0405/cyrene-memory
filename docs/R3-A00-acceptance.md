@@ -127,3 +127,21 @@ Continue-01 确定的正式下限已落地并有测试：
    属于后续独立变更。
 5. **R2.4 不共存边界**：R2.4 开启时自动反思不构造；两者兼容运行若未来需要，应另行设计而非
    在本次默认路径中放开。
+
+## Fix01 单批试点复验
+
+在原集成提交 `aa5d60d` 上新增 30 项测试。使用合成库和模型替身，未访问生产、未调用外部模型。使用与本文件原验收相同的依赖，设置 MIND_ROOT 为 Mind 检出目录。
+
+```sh
+export PYTHONPATH="$MIND_ROOT/src:$PWD"
+python -B -m reflection_auto_demo
+python -B -m pytest -o addopts= -q tests/test_reflection_{auto,auto_host,authority,input,claims,review,flow}.py tests/test_r2202_{reflection_host,independent_authority,independent_routes}.py tests/test_r2500_host.py tests/test_standalone_http.py tests/test_reflection_http.py tests/test_thinker_http.py tests/test_thinker.py
+python -B -m pytest -o addopts= -q tests/test_r1_message_interception.py
+```
+
+上述 Bash 命令依次得到演示通过、288 passed、31 passed。两次 pytest 各有 4 条导入弃用警告。三个变更 Python 文件的 Ruff 诊断由 42 项降至 41 项，本次没有新增诊断。
+
+- 12 轮中指定 10 轮，核对模型实际证据及授权占用集合，正式表逐项不变。另用 LocalChat 预览后新增一轮，验证本次输入未扩大。
+- 剔除缺关联、过期、跨主体、跨轮、排除会话、超长或授权代次不符的整批。测试预览后替换、领取前替换及标记派发时紧急停止。
+- 双进程竞争与进程在模型调用中直接退出的反例连续复跑三轮。竞争失败方不覆盖当轮状态，退出后留待人工核对，重启不再派发。
+- 复核模型未知、取消、撤权和结算间隙。修复三条派发前失败路径漏等异步结算的问题。当前未验证真实模型输出质量与生产试点。

@@ -1007,3 +1007,207 @@ def test_status_distinguishes_missing_model_authority_incompatible_and_matrix(tm
     bad = run(w3.auto)
     assert bad["outcome"] == "refused" and bad["reason"] == "incompatible_ledger"
     assert w3.model.calls == 0
+
+
+# First-batch pilot uses the same authority, never the continuous scheduler.
+def pilot_settings(pairs=None, **overrides):
+    pilot = {"owner": OWNER, "epoch": 1, "excluded_sessions": ["synthetic-smoke"],
+             "pairs": [[3, 4]] if pairs is None else pairs}
+    return make_settings(max_batch_items=20, pilot={**pilot, **overrides})
+
+
+def pilot_worker(w):
+    return ReflectionAuto(w.path, OWNER, settings=w.auto.settings, model=w.model,
+                          authority=w.authority, clock=lambda: w.clock[0])
+
+
+def test_pilot_exact_ten_turns_and_no_replay(tmp_path):
+    turns = [(float(i + 1), OWNER, SESSION, f"材料{i}", f"答复{i}") for i in range(12)]
+    pairs = [[i, i + 1] for i in range(3, 23, 2)]
+    w = world(tmp_path, turns=turns, settings=pilot_settings(pairs))
+    before = schema_snapshot(w.path)
+    preview = w.auto.preview_pilot()
+    assert preview["pairs"] == 10 and preview["items"] == 20
+    assert before == schema_snapshot(w.path)
+    assert run(w.auto, manual=True)["model_calls"] == 0
+    assert asyncio.run(w.auto.run_pilot("wrong"))["model_calls"] == 0
+    assert not w.auto.batches()
+    result = asyncio.run(w.auto.run_pilot(preview["approval"]))
+    assert result["outcome"] == "candidate_stored", result
+    evidence = json.loads(w.model.messages[0][-1]["content"])["evidence"]
+    assert [e["ref"] for e in evidence] == [f"event:{i}" for i in range(3, 23)]
+    with sqlite3.connect(w.path) as db:
+        assert [r[0] for r in db.execute(
+            "SELECT raw_id FROM reflection_source_items ORDER BY raw_id")] == list(range(3, 23))
+    again = pilot_worker(w)
+    assert again.start(initial_only=True) == again.start() == "stopped"
+    assert again.start_background() is None
+    assert again.matrix_status()["next_condition"] == {"type": "human_review"}
+    assert asyncio.run(again.run_pilot(preview["approval"]))["model_calls"] == 0
+    assert w.model.calls == 1 and len(again.batches()) == 1
+    assert all(formal(w.path)[k] == before["rows"][k] for k in formal(w.path))
+
+
+@pytest.mark.parametrize("pairs", [[], [[True, 2]], [[1, 2], [2, 3]], [[0, 1]], [[1]], [[1, "2"]]])
+def test_pilot_malformed(pairs):
+    with pytest.raises(ValueError):
+        normalize_settings(pilot_settings(pairs))
+
+
+@pytest.mark.parametrize("pairs", [[[1, 4]], [[2, 3]], [[4, 3]], [[1, 2], [3, 99]]])
+def test_pilot_no_partial_or_repaired_pairs(tmp_path, pairs):
+    w = world(tmp_path, settings=pilot_settings(pairs))
+    with pytest.raises(ReflectionAutoError):
+        w.auto.preview_pilot()
+    assert asyncio.run(w.auto.run_pilot("x"))["model_calls"] == 0
+    assert w.model.calls == 0 and not w.auto.batches()
+
+
+@pytest.mark.parametrize("case", ["excluded", "oversize", "epoch", "foreign", "expired", "unlinked"])
+def test_pilot_whole_list_refusal(tmp_path, case):
+    settings = pilot_settings([[1, 2], [3, 4]])
+    turns = None
+    if case == "excluded":
+        settings["pilot"]["excluded_sessions"] = [SESSION]
+    if case == "oversize":
+        turns = [(float(i), OWNER, SESSION, "甲"*1600, "乙"*1600) for i in range(4)]
+        settings = pilot_settings([[1, 2], [3, 4], [5, 6], [7, 8]])
+    w = world(tmp_path, settings=settings, turns=turns)
+    if case == "epoch":
+        w.authority.switch_mode(OWNER, "legacy", 1)
+        w.authority.switch_mode(OWNER, "thinker_review", 2)
+    if case == "foreign":
+        insert_pair(w.path, 3, 3, owner=OTHER)
+    if case == "expired":
+        w.clock[0] = 86500.0
+    if case == "unlinked":
+        with sqlite3.connect(w.path) as db:
+            db.execute("DELETE FROM reflection_raw_event_links WHERE raw_id=4")
+    with pytest.raises(ReflectionAutoError):
+        w.auto.preview_pilot()
+    assert asyncio.run(w.auto.run_pilot("x"))["model_calls"] == 0
+    assert not w.auto.batches() and w.model.calls == 0
+
+
+def test_pilot_replaced_after_preview(tmp_path):
+    w = world(tmp_path, settings=pilot_settings())
+    approval = w.auto.preview_pilot()["approval"]
+    insert_pair(w.path, 3, 3, created=200.0, content="新材料")
+    assert asyncio.run(w.auto.run_pilot(approval))["reason"] == "pilot_approval_mismatch"
+    assert not w.auto.batches() and w.model.calls == 0
+
+
+@pytest.mark.parametrize("stage", ["check", "mark_dispatched", "inflight", "cancel", "unknown"])
+def test_pilot_failures_never_redeliver(tmp_path, stage):
+    w = world(tmp_path, settings=pilot_settings())
+    approval = w.auto.preview_pilot()["approval"]
+
+    def fail(*args):
+        raise RuntimeError("synthetic failure")
+
+    if stage in ("check", "mark_dispatched"):
+        setattr(w.authority, stage, fail)
+    elif stage == "inflight":
+        w.model.hook = lambda: w.auto.emergency_stop()
+    elif stage == "unknown":
+        w.model.hook = fail
+    else:
+        def cancel():
+            raise asyncio.CancelledError
+        w.model.hook = cancel
+    if stage == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(w.auto.run_pilot(approval))
+    else:
+        assert asyncio.run(w.auto.run_pilot(approval))["outcome"] == "failed"
+    assert not w.auto.list_candidates()
+    assert w.model.calls == int(stage not in ("check", "mark_dispatched"))
+    assert asyncio.run(pilot_worker(w).run_pilot(approval))["model_calls"] == 0
+    assert w.auto.matrix_status()["control_state"] == "stopped"
+
+
+def _pilot_process(path, approval, barrier, crash):
+    import os
+
+    authority = ReflectionAuthority(path, clock=lambda: 1000.0)
+    model = Model()
+    worker = ReflectionAuto(path, OWNER, settings=pilot_settings(), authority=authority,
+                            model=model, clock=lambda: 1000.0)
+    if crash:
+        model.hook = lambda: os._exit(37)
+    else:
+        barrier.wait(timeout=12)
+    result = asyncio.run(worker.run_pilot(approval))
+    assert model.calls == result["model_calls"]
+    if model.calls:
+        assert result["outcome"] == "candidate_stored"
+    else:
+        assert result["reason"] == "pilot_not_armed"
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_pilot_separate_processes_and_abrupt_exit(tmp_path, crash):
+    import multiprocessing
+
+    w = world(tmp_path, settings=pilot_settings())
+    approval = w.auto.preview_pilot()["approval"]
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    workers = [ctx.Process(target=_pilot_process, args=(str(w.path), approval, barrier, crash))
+               for _ in range(1 if crash else 2)]
+    for proc in workers:
+        proc.start()
+    try:
+        for proc in workers:
+            proc.join(20)
+            assert proc.exitcode == (37 if crash else 0)
+    finally:
+        for proc in workers:
+            if proc.is_alive():
+                proc.terminate()
+                proc.join()
+    w.clock[0] += 120
+    again = pilot_worker(w)
+    assert asyncio.run(again.run_pilot(approval))["model_calls"] == 0
+    assert again.start(initial_only=True) == "stopped"
+    assert len(again.list_candidates()) == int(not crash)
+    with sqlite3.connect(w.path) as db:
+        assert db.execute("SELECT model_calls FROM reflection_auto_batches").fetchall() == [(1,)]
+        assert db.execute("SELECT COUNT(*) FROM reflection_work").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("boundary", ["claim", "marker", "receipt"])
+def test_pilot_changes_at_authority_boundary(tmp_path, boundary):
+    w = world(tmp_path, settings=pilot_settings())
+    approval = w.auto.preview_pilot()["approval"]
+    if boundary == "claim":
+        original = w.authority.claim
+
+        def replace(*args, **kwargs):
+            insert_pair(w.path, 3, 3, created=200.0, content="替换后的材料")
+            return original(*args, **kwargs)
+
+        w.authority.claim = replace
+    elif boundary == "marker":
+        original = w.authority.mark_dispatched
+
+        def stop(*args, **kwargs):
+            result = original(*args, **kwargs)
+            w.auto.emergency_stop()
+            return result
+
+        w.authority.mark_dispatched = stop
+    else:
+        original = w.authority.finish_review
+
+        def revoke(*args, **kwargs):
+            result = original(*args, **kwargs)
+            w.authority.switch_mode(OWNER, "legacy", 1)
+            return result
+
+        w.authority.finish_review = revoke
+    result = asyncio.run(w.auto.run_pilot(approval))
+    assert result["outcome"] == ("discarded" if boundary == "receipt" else "failed")
+    assert w.model.calls == int(boundary == "receipt")
+    assert not w.auto.list_candidates()
+    assert asyncio.run(pilot_worker(w).run_pilot(approval))["model_calls"] == 0

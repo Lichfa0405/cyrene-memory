@@ -98,7 +98,7 @@ SYSTEM_WAKE_MARKERS = (
 _ALLOWED_SETTINGS = frozenset((
     "enabled", "model", "scope", "min_new_items", "min_interval_seconds",
     "idle_seconds", "max_batch_items", "max_concurrent", "lease_seconds",
-    "poll_seconds",
+    "poll_seconds", "pilot",
 ))
 _SETTING_DEFAULTS = {
     "min_new_items": 1,
@@ -317,6 +317,28 @@ def normalize_settings(raw):
             raise ValueError("invalid reflection_auto model")
         result["model"] = dict(model)
     result["scope"] = None if raw.get("scope") is None else _scope(raw.get("scope"))
+    if "pilot" in raw:
+        pilot = raw["pilot"]
+        if (not isinstance(pilot, Mapping)
+                or set(pilot) != {"pairs", "excluded_sessions", "epoch", "owner"}
+                or type(pilot["epoch"]) is not int or pilot["epoch"] < 1
+                or not isinstance(pilot["owner"], str) or not pilot["owner"].strip()
+                or result["scope"] is None or len(result["scope"]["projects"]) != 1
+                or result["max_concurrent"] != 1):
+            raise ValueError("invalid reflection_auto pilot")
+        pairs, excluded = pilot["pairs"], pilot["excluded_sessions"]
+        if (not isinstance(pairs, list) or not pairs
+                or not result["min_new_items"] <= 2 * len(pairs) <= result["max_batch_items"]
+                or any(not isinstance(pair, list) or len(pair) != 2 for pair in pairs)):
+            raise ValueError("invalid pilot pairs")
+        ids = [i for pair in pairs for i in pair]
+        if (any(type(i) is not int or not 0 < i <= 2**63 - 1 for i in ids)
+                or len(set(ids)) != len(ids)
+                or not isinstance(excluded, list)
+                or any(not isinstance(x, str) or not x.strip() or x.strip() != x for x in excluded)):
+            raise ValueError("invalid pilot inputs")
+        result["pilot"] = {**pilot, "pairs": [list(pair) for pair in pairs],
+                           "excluded_sessions": list(excluded)}
     return result
 
 
@@ -564,7 +586,7 @@ def _old_batch_raw_ids(conn, owner):
     return ids, blocked
 
 
-def _discover(conn, owner, scope, *, now, project=None):
+def _discover(conn, owner, scope, *, now, project=None, raw_ids=None):
     """Discover eligible material strictly from explicit, revalidated links."""
     exclusions = {}
 
@@ -586,6 +608,13 @@ def _discover(conn, owner, scope, *, now, project=None):
     if unlinked:
         exclusions["unlinked_raw"] = int(unlinked)
 
+    restriction = ""
+    args = [owner]
+    if raw_ids is not None:
+        if not raw_ids:
+            raise ReflectionAutoError("empty_selection")
+        restriction = " AND l.raw_id IN (" + ",".join("?" for _ in raw_ids) + ") "
+        args.extend(raw_ids)
     rows = conn.execute(
         "SELECT l.owner AS link_owner, l.raw_id AS link_raw_id, l.event_id AS link_event_id, "
         " l.raw_sha256 AS link_raw_sha, l.event_sha256 AS link_event_sha, "
@@ -599,9 +628,8 @@ def _discover(conn, owner, scope, *, now, project=None):
         "LEFT JOIN raw_logs r ON r.id=l.raw_id "
         "LEFT JOIN event_stream e ON e.id=l.event_id "
         "LEFT JOIN reflection_source_items s ON s.raw_id=l.raw_id "
-        "WHERE l.owner=? "
-        "ORDER BY e.created_at ASC, e.id ASC, l.event_id ASC",
-        (owner,)).fetchall()
+        "WHERE l.owner=? " + restriction +
+        "ORDER BY e.created_at ASC, e.id ASC, l.event_id ASC", args).fetchall()
 
     eligible = []
     for row in rows:
@@ -903,6 +931,10 @@ class ReflectionAuto:
             raise ValueError("invalid reflection_auto owner")
         self.owner = owner
         self.settings = normalize_settings(settings)
+        self._pilot = self.settings.get("pilot")
+        if self._pilot and self._pilot["owner"] != owner:
+            raise ValueError("pilot owner mismatch")
+        self._reservation = "pilot_reserved_" + uuid.uuid4().hex
         if self.settings["enabled"] is not True:
             raise ValueError("reflection_auto is disabled")
         if not db_path or str(db_path) == ":memory:":
@@ -998,8 +1030,16 @@ class ReflectionAuto:
                 raise ReflectionAutoError("invalid_clock")
             conn.execute(
                 "INSERT OR IGNORE INTO reflection_auto_control"
-                " (owner, state, state_reason, updated_at) VALUES (?,'stopped','initialized',?)",
-                (self.owner, now))
+                " (owner, state, state_reason, updated_at) VALUES (?,'stopped',?,?)",
+                (self.owner, "pilot_ready" if self._pilot else "initialized", now))
+            if self._pilot:
+                # A previously initialized but never started worker may be narrowed.
+                conn.execute(
+                    "UPDATE reflection_auto_control SET state_reason='pilot_ready' "
+                    "WHERE owner=? AND state='stopped' AND state_reason='initialized' "
+                    "AND started_at IS NULL AND stopped_at IS NULL", (self.owner,))
+                if self._control(conn)["state"] != "stopped":
+                    raise ReflectionAutoError("stop_continuous_worker_first")
 
     # ------------------------------------------------------------ control
 
@@ -1014,6 +1054,8 @@ class ReflectionAuto:
             row = self._control(conn)
             if row is None:
                 raise ReflectionAutoError("not_initialized")
+            if self._pilot or (row["state_reason"] or "").startswith(("pilot_ready", "pilot_reserved_")):
+                return row["state"]
             if row["state"] == "stopped" and (not initial_only or (
                     row["started_at"] is None and row["stopped_at"] is None
                     and row["state_reason"] == "initialized")):
@@ -1024,6 +1066,8 @@ class ReflectionAuto:
             return self._control(conn)["state"]
 
     def pause(self, reason="manual_pause"):
+        if self._pilot:
+            return self.emergency_stop(reason)
         reason = sanitize_text(str(reason))[:200] or "manual_pause"
         now = self._clock()
         with self._write() as conn:
@@ -1038,6 +1082,8 @@ class ReflectionAuto:
             return self._control(conn)["state"]
 
     def resume(self):
+        if self._pilot:
+            raise ReflectionAutoError("pilot_requires_explicit_review")
         now = self._clock()
         with self._write() as conn:
             row = self._control(conn)
@@ -1052,6 +1098,8 @@ class ReflectionAuto:
 
     def emergency_stop(self, reason="emergency_stop"):
         reason = sanitize_text(str(reason))[:200] or "emergency_stop"
+        if reason.startswith("pilot_"):
+            reason = "emergency_stop"
         now = self._clock()
         with self._write() as conn:
             row = self._control(conn)
@@ -1065,6 +1113,8 @@ class ReflectionAuto:
 
     def start_background(self):
         """Start the opt-in polling loop; requires a running host event loop."""
+        if self._pilot:
+            return None
         if self._task is not None and not self._task.done():
             return self._task
         self._task = asyncio.ensure_future(self._loop())
@@ -1235,12 +1285,96 @@ class ReflectionAuto:
 
     # ------------------------------------------------------------- round
 
+    def _epoch_active(self, conn, epoch):
+        return conn.execute(
+            "SELECT 1 FROM reflection_control WHERE owner=? AND mode='thinker_review' "
+            "AND epoch=? AND configured=1 AND migration_error IS NULL",
+            (self.owner, epoch)).fetchone() is not None
+
+    def _can_finish(self, ctrl):
+        if ctrl is None:
+            return False
+        if self._pilot:
+            return ctrl["state"] == "stopped" and ctrl["state_reason"] == self._reservation
+        return ctrl["state"] == "running"
+
+    def _pilot_selection(self, conn, now, epoch):
+        pilot = self._pilot
+        if not pilot or epoch != pilot["epoch"] or self.owner != pilot["owner"]:
+            raise ReflectionAutoError("pilot_authority_changed")
+        ctrl = self._control(conn)
+        if (not ctrl or ctrl["state"] != "stopped" or ctrl["state_reason"] != "pilot_ready"
+                or ctrl["started_at"] is not None or ctrl["stopped_at"] is not None
+                or conn.execute("SELECT 1 FROM reflection_auto_batches WHERE owner=? LIMIT 1",
+                                (self.owner,)).fetchone()):
+            raise ReflectionAutoError("pilot_not_armed")
+        ids = [i for pair in pilot["pairs"] for i in pair]
+        found = _discover(conn, self.owner, self.settings["scope"], now=now, raw_ids=ids)
+        rows = found["eligible"]
+        if [r["raw_id"] for r in rows] != ids:
+            raise ReflectionAutoError("pilot_ineligible_or_out_of_order")
+        for user, reply in zip(rows[::2], rows[1::2]):
+            # append_chat_turn writes consecutive rows under one timestamp.
+            if (user["role"] != "user" or reply["role"] != "assistant"
+                    or user["session"] != reply["session"]
+                    or user["session"] in pilot["excluded_sessions"]
+                    or user["created_at"] != reply["created_at"]
+                    or user["event_id"] + 1 != reply["event_id"]
+                    or user["raw_id"] + 1 != reply["raw_id"]):
+                raise ReflectionAutoError("pilot_invalid_pair")
+        if sum(len(r["text"]) for r in rows) > MAX_BATCH_CHARS:
+            raise ReflectionAutoError("pilot_too_large")
+        try:
+            _sources([{"ref": r["event_ref"], "role": r["role"], "text": r["text"],
+                       "created_at": r["created_at"]} for r in rows])
+        except ValueError as exc:
+            raise ReflectionAutoError("pilot_invalid_material") from exc
+        # Bind the approval and subsequent claim to the same trusted bytes.
+        snap = self.authority._snapshot(conn, self.owner, ids, [r["event_id"] for r in rows])
+        if any(r["created_at"] != e["created_at"]
+               for r, e in zip(snap["materials"], snap["event_rows"])):
+            raise ReflectionAutoError("pilot_timestamp_mismatch")
+        approval = _digest([pilot, self.settings["scope"], self.settings["model"], snap["manifest"]])
+        return rows, snap["manifest"], approval
+
+    def preview_pilot(self):
+        """Local operator only. No reservation, source text or model request."""
+        if not self._pilot:
+            raise ReflectionAutoError("pilot_not_configured")
+        error, detail = self._status_precheck()
+        if error:
+            raise ReflectionAutoError(error)
+        with self._read() as conn:
+            rows, _, approval = self._pilot_selection(conn, self._clock(), detail["epoch"])
+            return {"approval": approval, "items": len(rows), "pairs": len(rows) // 2}
+
+    async def run_pilot(self, approval):
+        """Explicit one-shot execution. A process death leaves scheduling disabled."""
+        if not self._pilot or not isinstance(approval, str) or not approval:
+            return {"outcome": "refused", "reason": "invalid_pilot", "model_calls": 0}
+        error, detail = self._status_precheck()
+        if error:
+            return {"outcome": "refused", "reason": error, "model_calls": 0}
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            try:
+                return await self._run_round_locked(manual=True, trigger="pilot",
+                                                    epoch=detail["epoch"], approval=approval)
+            finally:
+                with self._write() as conn:
+                    conn.execute(
+                        "UPDATE reflection_auto_control SET state_reason='pilot_finished' "
+                        "WHERE owner=? AND state_reason=?", (self.owner, self._reservation))
+
     async def run_round(self, *, manual=False, trigger="scheduled"):
         """Run at most one discovery/batch/model cycle.
 
         Returns a sanitized summary. Model calls are strictly zero whenever the
         round is refused, gated, empty or loses an atomic overlap race.
         """
+        if self._pilot:
+            return {"outcome": "refused", "reason": "pilot_manual_only", "model_calls": 0}
         precheck, detail = self._status_precheck()
         if precheck is not None:
             return {"outcome": "refused", "reason": precheck, "model_calls": 0,
@@ -1253,21 +1387,24 @@ class ReflectionAuto:
             return await self._run_round_locked(manual=manual, trigger=trigger,
                                                 epoch=detail["epoch"])
 
-    async def _run_round_locked(self, *, manual, trigger, epoch):
+    async def _run_round_locked(self, *, manual, trigger, epoch, approval=None):
         now = self._clock()
         if not _number(now) or now < 0:
             return {"outcome": "refused", "reason": "invalid_clock", "model_calls": 0}
         # Phase 1: gating, recovery, discovery, and durable pending batch row.
         pending = None
         try:
-            self._recover_stale(now)
+            if not self._pilot:
+                self._recover_stale(now)
         except sqlite3.Error:
             return {"outcome": "refused", "reason": "recovery_failed", "model_calls": 0}
         with self._write() as conn:
             row = self._control(conn)
             if row is None:
                 return {"outcome": "refused", "reason": "not_initialized", "model_calls": 0}
-            if row["state"] != "running":
+            if self._pilot and row["state_reason"] != "pilot_ready":
+                return {"outcome": "refused", "reason": "pilot_not_armed", "model_calls": 0}
+            if not self._pilot and row["state"] != "running":
                 return {"outcome": "refused", "reason": "control_" + row["state"],
                         "control_state": row["state"], "model_calls": 0}
             if row["last_poll_at"] is not None and now < row["last_poll_at"]:
@@ -1295,7 +1432,13 @@ class ReflectionAuto:
             if mode_row["migration_error"]:
                 return {"outcome": "refused", "reason": "legacy_history_unknown", "model_calls": 0}
             try:
-                found = _discover(conn, self.owner, self.settings["scope"], now=now)
+                if self._pilot:
+                    rows, manifest, expected = self._pilot_selection(conn, now, epoch)
+                    if expected != approval:
+                        raise ReflectionAutoError("pilot_approval_mismatch")
+                    found = {"eligible": rows, "exclusions": {}}
+                else:
+                    found = _discover(conn, self.owner, self.settings["scope"], now=now)
             except ReflectionAutoError as exc:
                 return {"outcome": "refused", "reason": exc.code, "model_calls": 0}
             eligible = found["eligible"]
@@ -1369,6 +1512,10 @@ class ReflectionAuto:
                      _json(raw_ids), material_hash, now, now))
             except sqlite3.IntegrityError:
                 return self._record_round(conn, now, "skipped", reason="batch_race", model_calls=0)
+            if self._pilot:
+                # Same BEGIN IMMEDIATE transaction as pending. Even a crash before
+                # claim cannot arm another round or start continuous discovery.
+                self._finish_control(conn, now, state_reason=self._reservation, stopped_at=now)
             pending = {"batch_id": batch_id, "request_id": request_id, "project": choose,
                        "generation": generation, "event_ids": [item["event_id"] for item in selected],
                        "raw_ids": raw_ids, "material_hash": material_hash,
@@ -1379,7 +1526,8 @@ class ReflectionAuto:
             claim = self.authority.claim(
                 self.owner, "thinker_review", epoch, pending["request_id"],
                 pending["raw_ids"], event_ids=pending["event_ids"],
-                ttl=self.settings["lease_seconds"])
+                ttl=self.settings["lease_seconds"],
+                **({"expected_manifest": manifest} if self._pilot else {}))
         except Exception as exc:
             code = getattr(exc, "code", "claim_failed")
             now = self._clock()
@@ -1424,14 +1572,14 @@ class ReflectionAuto:
         rows = [{"ref": item["event_ref"], "role": item["role"], "text": item["text"],
                  "created_at": item["created_at"]} for item in pending["items"]]
         try:
-            parsed_pre = _sources(rows)  # no model call, pure validation
+            _sources(rows)  # no model call, pure validation
         except ValueError:
-            return self._settle_failure(claim, pending, "undispatched", "invalid_batch_scope",
+            return await self._settle_failure(claim, pending, "undispatched", "invalid_batch_scope",
                                         hold_reason="invalid_batch_scope")
         try:
             checked = self.authority.check(claim)
         except Exception as exc:
-            return self._settle_failure(claim, pending, "undispatched",
+            return await self._settle_failure(claim, pending, "undispatched",
                                         "recheck_" + getattr(exc, "code", "failed"),
                                         hold_reason="recheck_failed", already_held=True)
         control_state, mode_ok = self._dispatch_preconditions(checked, epoch)
@@ -1454,18 +1602,23 @@ class ReflectionAuto:
         try:
             dispatched = self.authority.mark_dispatched(checked)
         except Exception as exc:
-            return self._settle_failure(claim, pending, "undispatched",
+            return await self._settle_failure(claim, pending, "undispatched",
                                         "dispatch_marker_" + getattr(exc, "code", "failed"),
                                         hold_reason="mark_dispatched_failed")
         now = self._clock()
         with self._write() as conn:
-            conn.execute(
-                "UPDATE reflection_auto_batches SET state='dispatched', dispatched_at=?,"
-                " updated_at=?, model_calls=1 WHERE owner=? AND batch_id=? AND state='reserved'",
-                (now, now, self.owner, pending["batch_id"]))
-            conn.execute(
-                "UPDATE reflection_auto_control SET last_model_round_at=?, updated_at=? WHERE owner=?",
-                (now, now, self.owner))
+            allowed = self._can_finish(self._control(conn)) and self._epoch_active(conn, epoch)
+            if allowed:
+                allowed = conn.execute(
+                    "UPDATE reflection_auto_batches SET state='dispatched', dispatched_at=?,"
+                    " updated_at=?, model_calls=1 WHERE owner=? AND batch_id=? AND state='reserved'",
+                    (now, now, self.owner, pending["batch_id"])).rowcount == 1
+            if allowed:
+                self._finish_control(conn, now, last_model_round_at=now)
+        if not allowed:
+            return await self._settle_failure(
+                dispatched, pending, "undispatched", "control_changed_at_marker",
+                hold_reason="control_changed_at_marker")
 
         # Phase 6: the single model call. Anything after the marker is uncertain.
         messages = protocol_messages(rows)
@@ -1513,8 +1666,10 @@ class ReflectionAuto:
             return "running", False
         with self._read() as conn:
             row = self._control(conn)
+            if self._can_finish(row):
+                return "running", True
             state = row["state"] if row is not None else "stopped"
-        return state, state == "running"
+        return state, False
 
     def _claim_from_work(self, request_id):
         with self._read() as conn:
@@ -1580,7 +1735,7 @@ class ReflectionAuto:
         with self._read() as conn:
             ctrl = self._control(conn)
             mode = self.authority.get_mode(self.owner)
-        if (ctrl is None or ctrl["state"] != "running"
+        if (not self._can_finish(ctrl)
                 or mode[0] != "thinker_review" or mode[1] != claim.get("epoch")):
             return await self._settle_uncertain(claim, pending, "control_changed_at_receipt")
         try:
@@ -1592,7 +1747,7 @@ class ReflectionAuto:
         now = self._clock()
         with self._write() as conn:
             ctrl = self._control(conn)
-            if ctrl is None or ctrl["state"] != "running":
+            if not self._can_finish(ctrl) or not self._epoch_active(conn, claim["epoch"]):
                 # Paused/stopped between validation and persistence: result is
                 # discarded, never written as a candidate, and never resent.
                 conn.execute(
@@ -1760,6 +1915,11 @@ class ReflectionAuto:
                 return result
             if ctrl is None:
                 result["status"] = "enabled_not_started"
+                return result
+            if self._pilot:
+                ready = ctrl["state_reason"] == "pilot_ready" and ctrl["stopped_at"] is None
+                result["status"] = "waiting" if ready else "stopped"
+                result["next_condition"] = {"type": "pilot_approval" if ready else "human_review"}
                 return result
             if ctrl["state"] == "paused":
                 result["status"] = "waiting"
