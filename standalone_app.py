@@ -300,11 +300,52 @@ class LocalChat:
                 data_dir, self.actor, opts, models, factory=ChatModel,
                 reflection_authority=review_authority,
             )
+        # Continuous reflection maintenance is an independent, default-off
+        # opt-in. It never falls back to ordinary chat models, never runs
+        # beside the incompatible R2.4 pilot, and configuration alone never
+        # starts it: persisted control state plus start() are required.
+        self.reflection_auto = None
+        self._reflection_auto_raw = settings.get("reflection_auto")
+        self._reflection_auto_model_ready = False
+        auto_opts = self._reflection_auto_raw
+        if (r24 is None and isinstance(auto_opts, dict)
+                and auto_opts.get("enabled") is True):
+            try:
+                from .reflection_auto import ReflectionAuto, build_auto_model, normalize_settings
+                normalized = normalize_settings(auto_opts)
+                auto_model = (build_auto_model(normalized)
+                              if normalized["model"] is not None else None)
+                self._reflection_auto_model_ready = auto_model is not None
+                if self.reflection_mode == "thinker_review" and authority is not None:
+                    self.reflection_auto = ReflectionAuto.from_settings(
+                        _local_file(data_dir, "cyrene_memory.db"), self.actor, auto_opts,
+                        authority=authority, model=auto_model,
+                    )
+            except Exception:
+                _LOG.warning("自动反思配置不可用，本进程保持自动反思关闭")
+                self.reflection_auto = None
 
     def start(self):
         """Start optional service-owned background workers."""
         if self.thinker is not None:
             self.thinker.start()
+        if self.reflection_auto is not None:
+            try:
+                self.reflection_auto.start(initial_only=True)
+                self.reflection_auto.start_background()
+            except (RuntimeError, ValueError):
+                _LOG.warning("自动反思后台轮询未启动")
+
+    def reflection_auto_status(self):
+        """Sanitized status contract for the local dashboard / Matrix bridge."""
+        if self.reflection_auto is not None:
+            return self.reflection_auto.matrix_status()
+        from .reflection_auto import status_for
+        raw = self._reflection_auto_raw if isinstance(self._reflection_auto_raw, dict) else {}
+        return status_for(
+            self.plugin.storage.db_path, self.actor, raw,
+            model_configured=self._reflection_auto_model_ready,
+        )
 
     def _event(self, session, text=""):
         if not isinstance(session, str) or not _SESSION.fullmatch(session):
@@ -593,6 +634,10 @@ class LocalChat:
     async def dashboard(self, method, path, params, data):
         # Only local token-authenticated requests reach this method. The bridge
         # uses dashboard_locked and cannot dispatch these private endpoints.
+        if path == PAGE_API_PREFIX + "/reflection_auto_status":
+            if method != "GET":
+                raise KeyError(path)
+            return self.reflection_auto_status()
         prefix = PAGE_API_PREFIX + "/thinker_"
         if path.startswith(prefix):
             name = path[len(prefix):]
@@ -622,6 +667,8 @@ class LocalChat:
             self.context.request.reset(request)
 
     async def close(self):
+        if getattr(self, "reflection_auto", None) is not None:
+            await self.reflection_auto.close()
         if getattr(self, "thinker", None) is not None:
             await self.thinker.close()
         pending = list(self.plugin._bg_tasks)

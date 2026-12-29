@@ -1,0 +1,276 @@
+"""Standalone host wiring for R3-A00: default off, start/close, matrix status.
+
+Synthetic local SQLite only. No model request is sent in this file.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import sqlite3
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+OWNER = "host-auto-owner"
+SESSION = "a" * 32
+AUTO_SCOPE = {"sources": ["event"], "projects": {"daily": {"sessions": [SESSION]}}}
+DEDICATED_MODEL = {
+    "base_url": "http://127.0.0.1:1/v1",
+    "model": "reflection-auto-fixture",
+    "api_key_env": "CYRENE_REFLECTION_AUTO_TEST_KEY",
+}
+
+
+def host_config(*, mode="thinker_review", auto=None, extra=None):
+    config = {
+        "owner_user_id": OWNER,
+        "subject_id": OWNER,
+        "memory": {
+            "embedding": {"enabled": False},
+            "memory_injection": {"enabled": False},
+            "reflection": {"mode": mode},
+        },
+    }
+    if auto is not None:
+        config["reflection_auto"] = auto
+    if extra:
+        config.update(extra)
+    return config
+
+
+def auto_settings(**overrides):
+    base = {
+        "enabled": True,
+        "scope": AUTO_SCOPE,
+        "model": dict(DEDICATED_MODEL),
+        "poll_seconds": 0.05,
+        "min_interval_seconds": 0.0,
+    }
+    base.update(overrides)
+    return base
+
+
+def auto_tables(db_path):
+    with sqlite3.connect(db_path) as db:
+        return [row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'reflection_auto_%'"
+            " ORDER BY name")]
+
+
+def ensure_links_table(db_path):
+    """Host writes create this on first turn; fresh test DBs have no turns yet."""
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS reflection_raw_event_links ("
+            "raw_id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL UNIQUE,"
+            "owner TEXT NOT NULL, raw_sha256 TEXT NOT NULL, event_sha256 TEXT NOT NULL)")
+
+
+def last_poll(db_path, owner):
+    try:
+        with sqlite3.connect(db_path) as db:
+            row = db.execute(
+                "SELECT last_poll_at FROM reflection_auto_control WHERE owner=?",
+                (owner,)).fetchone()
+            return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
+@pytest.fixture
+def standalone(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    monkeypatch.delenv("CYRENE_REFLECTION_AUTO_TEST_KEY", raising=False)
+    return importlib.import_module("standalone")
+
+
+def test_host_default_off_status_route_and_no_auto_tables(standalone, tmp_path):
+    data = tmp_path / "host"
+    db_path = data / "cyrene_memory.db"
+
+    async def exercise():
+        host = standalone.LocalChat(data, host_config())
+        try:
+            assert host.reflection_auto is None
+            assert auto_tables(db_path) == []
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["status"] == "off"
+            assert status["control_state"] == "off"
+            assert status["formal_consumed"] is False
+            host.start()
+            assert host.reflection_auto is None
+            assert auto_tables(db_path) == []
+        finally:
+            await host.close()
+        with pytest.raises(KeyError):
+            await host.dashboard(
+                "POST", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, {})
+
+    asyncio.run(exercise())
+
+
+def test_host_dedicated_model_required_and_never_falls_back(standalone, tmp_path):
+    data = tmp_path / "host"
+    db_path = data / "cyrene_memory.db"
+    config = host_config(
+        auto={"enabled": True, "scope": AUTO_SCOPE, "poll_seconds": 0.05},
+        extra={"models": {
+            "default": {"model": "ordinary-chat-fixture", "base_url": "http://127.0.0.1:1/v1"},
+            "reflection_auto": {"model": "ordinary-chat-fixture",
+                                "base_url": "http://127.0.0.1:1/v1"},
+        }},
+    )
+
+    async def exercise():
+        host = standalone.LocalChat(data, config)
+        try:
+            ensure_links_table(db_path)
+            assert host.reflection_auto is not None
+            # No dedicated model config: ordinary chat aliases are not reused.
+            assert host.reflection_auto.model is None
+            assert host.reflection_auto.authority is host.plugin.reflection_authority
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["status"] == "missing_model"
+            assert status["formal_consumed"] is False
+            assert status["ledger"]["ok"] is True
+            host.start()
+            await asyncio.sleep(0.1)
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["status"] == "missing_model"
+            assert host.reflection_auto._task is not None
+            assert not host.reflection_auto._task.done()
+            assert last_poll(db_path, OWNER) is None
+            assert host.reflection_auto.list_candidates() == []
+            assert host.reflection_auto.batches() == []
+        finally:
+            await host.close()
+
+    asyncio.run(exercise())
+
+
+def test_host_starts_background_worker_persists_running_and_closes(standalone, tmp_path):
+    data = tmp_path / "host"
+    db_path = data / "cyrene_memory.db"
+
+    async def exercise():
+        host = standalone.LocalChat(data, host_config(auto=auto_settings()))
+        try:
+            ensure_links_table(db_path)
+            assert host.reflection_auto is not None
+            assert host.reflection_auto.authority is host.plugin.reflection_authority
+            assert host.reflection_auto.model is not None
+            assert host.reflection_auto.model.name == "reflection_auto"
+            assert host.reflection_auto.model.model == DEDICATED_MODEL["model"]
+            before = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert before["control_state"] == "stopped"
+            assert before["status"] == "enabled_not_started"
+            assert before["next_condition"] == {"type": "start"}
+
+            host.start()
+            deadline = time.monotonic() + 2.0
+            while last_poll(db_path, OWNER) is None and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            assert last_poll(db_path, OWNER) is not None
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["contract"] == "reflection_auto.status.v1"
+            assert status["control_state"] == "running"
+            assert status["status"] in ("running", "no_valid_material")
+            assert status["formal_consumed"] is False
+            assert status["candidate_action"] == "metadata_only"
+            assert status["ledger"]["ok"] is True
+            assert status["review_history_count"] == 0
+            assert host.reflection_auto.list_candidates() == []
+            assert host.reflection_auto.batches() == []
+            task = host.reflection_auto._task
+            assert task is not None and not task.done()
+        finally:
+            await host.close()
+        assert task.done()
+        assert host.reflection_auto._task is None
+
+    asyncio.run(exercise())
+
+
+def test_host_r24_pilot_never_coexists_with_reflection_auto(standalone, tmp_path, monkeypatch):
+    package = standalone.__package__
+    r24_module = importlib.import_module(package + ".r24_host")
+    closed = []
+
+    class ThinkerStub:
+        def start(self):
+            pass
+
+        async def close(self):
+            closed.append(True)
+
+    class PreparedStub:
+        def build(self, _data_dir, _actor):
+            return ThinkerStub()
+
+    monkeypatch.setattr(r24_module, "prepare", lambda *args, **kwargs: PreparedStub())
+    config = host_config(
+        mode="off",
+        auto=auto_settings(),
+        extra={"demiurge_r24": {"enabled": True},
+               "models": {
+                   "default": {"model": "ordinary-chat-fixture",
+                               "base_url": "http://127.0.0.1:1/v1"},
+                   "reflection_auto": dict(DEDICATED_MODEL),
+               }},
+    )
+    data = tmp_path / "host-off"
+    db_path = data / "cyrene_memory.db"
+
+    async def exercise():
+        host = standalone.LocalChat(data, config)
+        try:
+            ensure_links_table(db_path)
+            assert host.thinker is not None
+            assert host.reflection_auto is None
+            assert auto_tables(db_path) == []
+            status = await host.dashboard(
+                "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+            assert status["status"] == "missing_authority"
+            assert status["formal_consumed"] is False
+        finally:
+            await host.close()
+        assert closed == [True]
+        assert auto_tables(db_path) == []
+
+    asyncio.run(exercise())
+
+
+def test_host_restart_preserves_emergency_stop(standalone, tmp_path):
+    data = tmp_path / "host"
+
+    async def exercise():
+        for cycle in range(2):
+            host = standalone.LocalChat(data, host_config(auto=auto_settings()))
+            try:
+                ensure_links_table(data / "cyrene_memory.db")
+                host.start()
+                auto = host.reflection_auto
+                if cycle == 0:
+                    assert auto.emergency_stop("initialized") == "stopped"
+                else:
+                    await asyncio.sleep(0.1)
+                    status = await host.dashboard(
+                        "GET", standalone.PAGE_API_PREFIX + "/reflection_auto_status", {}, None)
+                    assert status["control_state"] == "stopped"
+                    assert last_poll(data / "cyrene_memory.db", OWNER) is None
+                    assert auto.start() == "running"
+            finally:
+                await host.close()
+
+    asyncio.run(exercise())
