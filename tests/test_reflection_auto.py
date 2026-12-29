@@ -1211,3 +1211,31 @@ def test_pilot_changes_at_authority_boundary(tmp_path, boundary):
     assert w.model.calls == int(boundary == "receipt")
     assert not w.auto.list_candidates()
     assert asyncio.run(pilot_worker(w).run_pilot(approval))["model_calls"] == 0
+
+
+@pytest.mark.parametrize("metadata", [None, "", "synthetic-only"])
+def test_reasoning_content_does_not_affect_candidate(metadata):
+    from reflection_auto import parse_candidates
+
+    rows = [{"ref": "event:1", "role": "user", "text": "喜欢蓝色", "created_at": 1.0}]
+    message = {"role": "assistant", "content": json.dumps(proposal())}
+    expected = parse_candidates(message, rows)
+    assert parse_candidates({**message, "reasoning_content": metadata}, rows) == expected
+
+
+@pytest.mark.parametrize("override", [
+    {"role": "tool"}, {"tool_calls": [{"id": "blocked"}]}, {"function_call": {"name": "blocked"}},
+    {"unknown_field": "blocked"}, {"reasoning_content": {"content": "blocked"}},
+    {"content": None}, {"content": ""}, {"content": "not-json"},
+    {"content": json.dumps({**proposal(), "reasoning_content": "nested"})},
+    {"content": json.dumps(proposal(support=[("event:999", "蓝色")]))},
+    {"content": json.dumps(proposal(support=[("event:1", "不存在的引文")]))},
+])
+def test_reasoning_content_cannot_bypass_protocol(override):
+    from reflection_auto import parse_candidates
+
+    rows = [{"ref": "event:1", "role": "user", "text": "喜欢蓝色", "created_at": 1.0}]
+    valid = json.dumps(proposal())
+    message = {"role": "assistant", "content": valid, "reasoning_content": valid, **override}
+    with pytest.raises(ValueError):
+        parse_candidates(message, rows)

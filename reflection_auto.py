@@ -883,7 +883,9 @@ def parse_candidates(message, rows):
     sources = _sources(rows)
     timeline_by_ref = {row["ref"]: row for row in rows}
     _require(isinstance(message, dict)
-             and set(message) <= {"role", "content", "tool_calls", "function_call"})
+             and set(message) <= {"role", "content", "tool_calls", "function_call", "reasoning_content"})
+    # Provider metadata is never evidence, a fallback answer, or part of the receipt.
+    _require(isinstance(message.get("reasoning_content"), (str, type(None))))
     _require(message.get("role", "assistant") == "assistant"
              and message.get("function_call") is None)
     _require(message.get("tool_calls") in (None, []))

@@ -291,3 +291,9 @@ python3 -B -m reflection_auto_demo
 3. 获准后在宿主事件循环内仅调用一次 `result = await auto.run_pilot(approved_digest)`，其中 approved_digest 是审核时保存的 `preview["approval"]`。没有远程写接口。清单与授权范围取交集，SQL 按清单限制正文读取。复核时通过权威账本的内部只读方法 `_snapshot` 在同一事务获取 manifest，领取时传入 expected_manifest 防止预览后替换。
 4. 调度器始终保持 stopped。预留标识和 pending 批次在同一写事务落盘。进入预留后即使失败、取消或进程退出，也不能重跑首批。预留前的配置或清单拒绝不会消耗机会。进程异常退出可能留下待核对的 pending、reserved 或 dispatched 记录，须人工对账，不删除批次、不重置授权代次、不重派。试点中 pause 等同紧急停止，resume 不会放行。
 5. 检查本地批次、候选和正式表差异。Matrix 的 next_condition 为 pilot_approval 或 human_review，后者也可能包含异常未决批次，不能视为成功。不要公开配置、编号、摘要、原文或模型输出。结束时关闭能力，持续模式另行审批。
+
+## 模型响应兼容（Fix02）
+
+反思候选解析器允许模型消息外层附带 `reasoning_content`（字符串或 null），忽略其值。只解析 `content`，不从附带字段恢复缺失正文，不将附带字段写入候选、回执或审核历史。非助手角色、非空工具调用、函数调用和未知消息字段仍拒收。正文仍需完全符合候选协议，引用编号和引文须与本批材料对应。JSON 语法正确本身不能证明候选有效。
+
+复验应使用新建的隔离合成库，保留旧结果和 hold 回执。不要复用已预留的试点或手动重置账本。分别记录模型返回、协议解析、候选保存、审核和正式消费。有效的 no_change 或 unknown 不产生待审候选。人工接受状态为 accepted_for_followup，拒绝为 rejected，二者都不写回正式记忆。

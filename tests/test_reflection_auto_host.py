@@ -343,3 +343,61 @@ def test_host_pilot_local_approval_end_to_end(standalone, tmp_path, monkeypatch)
             await host.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("action", "expected"), [
+    ("accept", "accepted_for_followup"), ("reject", "rejected"),
+])
+def test_provider_envelope_pilot_review(standalone, tmp_path, monkeypatch, action, expected):
+    """Keep the real ChatModel decoder and stub only its HTTP response."""
+    import io
+    import json
+
+    data = tmp_path / "host"
+    config = host_config(auto=auto_settings(max_batch_items=20, pilot={
+        "pairs": [[i, i + 1] for i in range(1, 21, 2)], "epoch": 1,
+        "owner": OWNER, "excluded_sessions": []}))
+    marker = "synthetic-provider-only-marker"
+    requests = []
+
+    def respond(request, timeout):
+        payload = json.loads(request.data)
+        requests.append(payload)
+        evidence = json.loads(payload["messages"][-1]["content"])["evidence"]
+        assert len(evidence) == 20
+        content = {"outcome": "proposed", "reason": "合成案例", "candidates": [{
+            "category": "preference", "suggestion": "用户偏好蓝色", "rationale": "明确表达",
+            "risk": "low", "counter": [],
+            "support": [{"ref": evidence[0]["ref"], "quote": "喜欢蓝色"}],
+        }]}
+        message = {"role": "assistant", "content": json.dumps(content), "reasoning_content": marker}
+        return io.BytesIO(json.dumps({"choices": [{"message": message}]}).encode())
+
+    module = importlib.import_module(standalone.__package__ + ".standalone_model")
+    monkeypatch.setattr(module, "build_opener", lambda *_: SimpleNamespace(open=respond))
+    monkeypatch.delenv(DEDICATED_MODEL["api_key_env"], raising=False)
+
+    async def exercise():
+        host = standalone.LocalChat(data, config)
+        try:
+            for i in range(10):
+                host.plugin.storage.append_chat_turn(OWNER, SESSION, f"我喜欢蓝色 {i}", f"好的 {i}")
+            host.start()
+            auto = host.reflection_auto
+            approval = auto.preview_pilot()["approval"]
+            result = await auto.run_pilot(approval)
+            assert result["outcome"] == "candidate_stored", result
+            candidate, = auto.list_candidates()
+            assert candidate["review_status"] == "pending"
+            review = auto.review_candidate(candidate["candidate_id"], action)
+            assert review["review_status"] == expected and review["formal_consumed"] is False
+            assert (await auto.run_pilot(approval))["model_calls"] == 0
+            assert len(requests) == 1
+            assert marker not in str([result, auto.matrix_status(), auto.review_history()])
+            with sqlite3.connect(data / "cyrene_memory.db") as db:
+                assert marker not in "\n".join(db.iterdump())
+                assert db.execute("SELECT COUNT(*) FROM raw_logs WHERE is_reflected=0").fetchone()[0] == 20
+        finally:
+            await host.close()
+
+    asyncio.run(exercise())
