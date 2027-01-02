@@ -208,10 +208,12 @@ def _archive_raw_filter(conn):
     # reflection. Keep durable occupancy/link records after consumed raw is
     # archived. Before authority migration catches up, old unresolved batches
     # must still pin the raw IDs they explicitly listed.
-    result = ""
+    # Shared by selection, revalidation and DELETE. TTL only limits visibility.
+    result = " AND raw_logs.is_reflected = 1"
     if _unified_reflection_initialized(conn):
         result += (" AND NOT EXISTS (SELECT 1 FROM reflection_source_items AS src "
-                   "WHERE src.raw_id=raw_logs.id AND src.state!='consumed')")
+                   "WHERE src.raw_id=raw_logs.id AND (src.state IS NOT 'consumed' "
+                   "OR src.owner IS NOT raw_logs.user_id))")
     if conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reflection_batches'"
     ).fetchone():
@@ -624,6 +626,23 @@ class CyreneStorage:
         finally:
             conn.close()
 
+    def raw_retention_stats(self, user_id: str):
+        """Aggregate only. Visibility and age counts overlap within pending rows."""
+        now = time.time()
+        conn = self._conn()
+        try:
+            row = conn.execute("""
+                SELECT COUNT(*) AS pending,
+                       COUNT(CASE WHEN expires_at <= ? THEN 1 END) AS hidden,
+                       COUNT(CASE WHEN created_at < ? THEN 1 END) AS older_than_30d,
+                       MIN(created_at) AS oldest_at
+                  FROM raw_logs
+                 WHERE user_id = ? AND is_reflected IS NOT 1
+            """, (now, now - 30 * 86400, user_id)).fetchone()
+            return dict(row)
+        finally:
+            conn.close()
+
     def _archive_l1_batch(self):
         """按用户切片归档。先落 candidate、再原子写 ZIP、最后单事务删除。
 
@@ -634,7 +653,7 @@ class CyreneStorage:
 
         conn = self._conn()
         try:
-            users = [r[0] for r in conn.execute("SELECT DISTINCT user_id FROM raw_logs")]
+            users = [r[0] for r in conn.execute("SELECT DISTINCT user_id FROM raw_logs WHERE is_reflected=1")]
         finally:
             conn.close()
         for uid in users:
@@ -673,15 +692,9 @@ class CyreneStorage:
             self._ensure_archive_table(conn)
             raw_filter = _archive_raw_filter(conn)
             rows = conn.execute(
-                "SELECT * FROM raw_logs WHERE user_id = ? AND is_reflected = 1"
+                "SELECT * FROM raw_logs WHERE user_id = ?"
                 + raw_filter + " ORDER BY created_at ASC,id ASC LIMIT 50", (user_id,)
             ).fetchall()
-            if not rows:
-                grace_cutoff = time.time() - 30 * 86400
-                rows = conn.execute(
-                    "SELECT * FROM raw_logs WHERE user_id = ? AND created_at < ?"
-                    + raw_filter + " ORDER BY created_at ASC,id ASC LIMIT 50", (user_id, grace_cutoff)
-                ).fetchall()
             if not rows:
                 return "empty"
 

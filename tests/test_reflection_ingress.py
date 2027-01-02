@@ -114,6 +114,8 @@ def test_archiver_pins_all_nonconsumed_source_states(tmp_path):
     states = ["reserved", "hold", "reviewed", "legacy_unknown", "consumed"]
     for state in states:
         store.append_chat_turn("owner", "s", state)
+    # Eligible at selection so the independent pin / byte check is exercised.
+    _execute(store, "UPDATE raw_logs SET is_reflected=1")
     _execute(store, "UPDATE raw_logs SET created_at=?", (time.time()-40*86400,))
     _install_pin_table(store)
     for i, state in enumerate(states, 1):
@@ -126,6 +128,8 @@ def test_archiver_pins_all_nonconsumed_source_states(tmp_path):
 def test_archiver_rechecks_pin_after_zip_before_delete(tmp_path, monkeypatch):
     store = CyreneStorage(str(tmp_path/"synth.db"))
     store.append_raw_log("owner", "user", "source")
+    # Eligible at selection so the independent pin / byte check is exercised.
+    _execute(store, "UPDATE raw_logs SET is_reflected=1")
     _execute(store, "UPDATE raw_logs SET created_at=?", (time.time()-40*86400,))
     _install_pin_table(store)
     import os
@@ -179,6 +183,8 @@ def test_additive_unrelated_columns_and_consumption_flag_do_not_rewrite_origin(t
 def test_archiver_rechecks_original_bytes_after_zip(tmp_path, monkeypatch):
     store = CyreneStorage(str(tmp_path/"synth.db"))
     store.append_raw_log("owner", "user", "before")
+    # Eligible at selection so the independent pin / byte check is exercised.
+    _execute(store, "UPDATE raw_logs SET is_reflected=1")
     _execute(store, "UPDATE raw_logs SET created_at=?", (time.time()-40*86400,))
     import os
     orig = os.replace
